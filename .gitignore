@@ -1,0 +1,15 @@
+# 运行时文件：含个人任务数据 / 本机状态，不入库
+data.json
+state.json
+run.log
+anim.log
+*.log
+
+test-sunfirst/data.json
+test-sunfirst/state.json
+test-sunfirst/run.log
+test-sunfirst/drag.log
+
+# 临时产物
+*.raw
+*.bmp
