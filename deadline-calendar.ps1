@@ -1011,7 +1011,7 @@ function Show-Icon($c, [bool]$on) {
 }
 
 # ---- 天气状态 ----
-$script:Wx = @{ Ready = $false; HasData = $false; Kind = 'sunny'; Sunrise = 410; Sunset = 1020
+$script:Wx = @{ Ready = $false; HasData = $false; Kind = 'sunny'; Sunrise = 410; Sunset = 1020; Temp = $null
                 FetchAt = [datetime]::MinValue; NextTry = [datetime]::MinValue
                 FetchStart = [datetime]::MinValue; FailCount = 0 }
 $script:WxFetching = $false
@@ -1494,7 +1494,7 @@ function Try-WxHost([int]$idx) {
     $lonS = ([double]$script:State.GeoLon).ToString('0.####', $inv)
     # timezone=auto：日出日落按当地时区算（换城市也不会错 40 分钟）
     $url = "https://$h/v1/forecast?latitude=$latS&longitude=$lonS" +
-           '&current=weather_code&daily=sunrise,sunset&timezone=auto&forecast_days=1'
+           '&current=weather_code,temperature_2m&daily=sunrise,sunset&timezone=auto&forecast_days=1'
     $wc = New-Object System.Net.WebClient
     $wc.Headers.Add('User-Agent', 'DeadlineCalendar/1.1')
     $script:WxWc = $wc
@@ -1507,6 +1507,9 @@ function Try-WxHost([int]$idx) {
         if ($null -ne $e.Error) { throw $e.Error }
         $o = $e.Result | ConvertFrom-Json
         $script:Wx.Kind = Convert-WxCode ([int]$o.current.weather_code)
+        # 当前气温（2026-11-18 加温度）：取不到就留 null，不显示也不报错
+        $tv = $o.current.temperature_2m
+        $script:Wx.Temp = if ($null -ne $tv -and -not [double]::IsNaN([double]$tv)) { [double]$tv } else { $null }
         $sr = [datetime]::Parse([string](@($o.daily.sunrise)[0]))
         $ss = [datetime]::Parse([string](@($o.daily.sunset)[0]))
         $script:Wx.Sunrise = $sr.Hour * 60 + $sr.Minute
@@ -1517,7 +1520,7 @@ function Try-WxHost([int]$idx) {
         $script:Wx.NextTry = (Get-Date).AddMinutes($script:WxRefreshMin)
         $hostOk = $script:WxHosts[$script:WxHostTry]
         if ($script:State.WxHost -ne $hostOk) { $script:State.WxHost = $hostOk; SaveState }
-        Log "weather ok host=$hostOk kind=$($script:Wx.Kind) sunrise=$($script:Wx.Sunrise) sunset=$($script:Wx.Sunset) city=$($script:State.GeoCity)"
+        Log "weather ok host=$hostOk kind=$($script:Wx.Kind) temp=$($script:Wx.Temp) sunrise=$($script:Wx.Sunrise) sunset=$($script:Wx.Sunset) city=$($script:State.GeoCity)"
       } catch {
         $next = $script:WxHostTry + 1
         if ($next -lt $script:WxHosts.Count) {
@@ -1608,7 +1611,21 @@ function Update-MiniWd {
   # 手动选了区只显示区名（用户拍板「周三 · 海珠」格式，去「区」字尾）；自动定位显示市名
   $gd = [string]$script:State.GeoDistrict
   $disp = if ($gd) { $gd -replace '区$', '' } else { [string]$script:State.GeoCity }
-  $MiniWd.Text = if ($disp) { "$wd · $disp" } else { $wd }
+  # 温度跟星期同行（2026-11-18 用户拍板方案 A）：「周三 · 海珠 21°」。
+  # 温度用稍亮一点的白，跟前面的灰字区分开；没取到温度就不拼，保持原样
+  $base = if ($disp) { "$wd · $disp" } else { $wd }
+  if ($script:Wx.HasData -and $null -ne $script:Wx.Temp) {
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $tStr = [Math]::Round([double]$script:Wx.Temp).ToString('0', $inv)
+    $MiniWd.Inlines.Clear()
+    [void]$MiniWd.Inlines.Add((New-Object System.Windows.Documents.Run -Property @{ Text = "$base " }))
+    [void]$MiniWd.Inlines.Add((New-Object System.Windows.Documents.Run -Property @{
+      Text = "$tStr°"; Foreground = [System.Windows.Media.SolidColorBrush]::new(
+        [System.Windows.Media.Color]::FromArgb(0x9E, 0xFF, 0xFF, 0xFF)) }))
+  } else {
+    $MiniWd.Inlines.Clear()
+    [void]$MiniWd.Inlines.Add((New-Object System.Windows.Documents.Run -Property @{ Text = $base }))
+  }
 }
 
 function RenderMini {
