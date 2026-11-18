@@ -79,7 +79,10 @@ function SaveData {
 }
 
 # ======================= 状态 =======================
-$script:State = @{ Left = $null; Top = $null; Collapsed = $true; SunFirst = $false }
+# Geo*: 位置缓存。GeoManual=$true 表示用户在托盘里手动指定了城市，不再用 IP 定位。
+$script:State = @{ Left = $null; Top = $null; Collapsed = $true; SunFirst = $false
+                   GeoLat = $null; GeoLon = $null; GeoCity = ''; GeoIp = ''; GeoAt = [datetime]::MinValue
+                   GeoManual = $false; WxHost = '' }
 function LoadState {
   if (Test-Path $StateFile) {
     try {
@@ -90,13 +93,28 @@ function LoadState {
         if ($null -ne $o.Top)  { $script:State.Top  = [double]$o.Top }
         if ($null -ne $o.Collapsed) { $script:State.Collapsed = [bool]$o.Collapsed }
         if ($null -ne $o.SunFirst) { $script:State.SunFirst = [bool]$o.SunFirst }
+        if ($null -ne $o.GeoLat) { $script:State.GeoLat = [double]$o.GeoLat }
+        if ($null -ne $o.GeoLon) { $script:State.GeoLon = [double]$o.GeoLon }
+        if ($null -ne $o.GeoCity) { $script:State.GeoCity = [string]$o.GeoCity }
+        if ($null -ne $o.GeoIp) { $script:State.GeoIp = [string]$o.GeoIp }
+        if ($null -ne $o.GeoManual) { $script:State.GeoManual = [bool]$o.GeoManual }
+        if ($null -ne $o.WxHost) { $script:State.WxHost = [string]$o.WxHost }
+        if ($null -ne $o.GeoAt) {
+          $gAt = [datetime]::MinValue
+          if ([datetime]::TryParse([string]$o.GeoAt, [ref]$gAt)) { $script:State.GeoAt = $gAt }
+        }
       }
     } catch {}
   }
 }
 function SaveState {
   try {
-    $o = @{ Left = $script:State.Left; Top = $script:State.Top; Collapsed = $script:State.Collapsed; SunFirst = [bool]$script:State.SunFirst }
+    $o = @{ Left = $script:State.Left; Top = $script:State.Top; Collapsed = $script:State.Collapsed
+            SunFirst = [bool]$script:State.SunFirst
+            GeoLat = $script:State.GeoLat; GeoLon = $script:State.GeoLon
+            GeoCity = [string]$script:State.GeoCity; GeoIp = [string]$script:State.GeoIp
+            GeoAt = $script:State.GeoAt.ToString('o'); GeoManual = [bool]$script:State.GeoManual
+            WxHost = [string]$script:State.WxHost }
     [System.IO.File]::WriteAllText($StateFile, ($o | ConvertTo-Json), (New-Object System.Text.UTF8Encoding $false))
   } catch {}
 }
@@ -336,7 +354,7 @@ $xaml = @'
         <TextBlock x:Name="MiniDate" Text="10" FontSize="21" FontWeight="SemiBold" Foreground="#F1F5FD"
                    HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,9,0,0"
                    LineHeight="22" LineStackingStrategy="BlockLineHeight"/>
-        <TextBlock x:Name="MiniWd" Text="周二" FontSize="7.5" Foreground="#66FFFFFF"
+        <TextBlock x:Name="MiniWd" Text="周三" FontSize="7.5" Foreground="#66FFFFFF"
                    HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,33,0,0"/>
         <!-- 猫：趴在方块顶边上。Border 不裁剪圆角外的子元素，猫可以溢出到方块上方；
              y=21 是方块顶边（画布顶部向上偏移 21），腿和尾巴垂进方块前脸 -->
@@ -983,6 +1001,183 @@ $script:Wx = @{ Ready = $false; HasData = $false; Kind = 'sunny'; Sunrise = 410;
 $script:WxFetching = $false
 $script:MiniDay = (Get-Date).Date
 
+# ---- 位置（IP 定位 / 手动指定）----
+# 2026-11-18：原来经纬度写死深圳，别人在上海也看深圳天气，必须按本机位置走。
+# 顺序：手动选择 > 上次成功的缓存 > IP 定位（api.ip.sb）；全失败就宁可不显示天气，也不显示错城市。
+$script:Cities = [ordered]@{
+  '北京' = @(39.9042, 116.4074); '上海' = @(31.2304, 121.4737)
+  '广州' = @(23.1291, 113.2644); '深圳' = @(22.5431, 114.0579)
+  '成都' = @(30.5728, 104.0668); '杭州' = @(30.2741, 120.1551)
+  '武汉' = @(30.5928, 114.3055); '西安' = @(34.3416, 108.9398)
+  '南京' = @(32.0603, 118.7969); '重庆' = @(29.5630, 106.5516)
+  '天津' = @(39.3434, 117.3616); '苏州' = @(31.2989, 120.5853)
+  '长沙' = @(28.2282, 112.9388); '郑州' = @(34.7466, 113.6254)
+  '青岛' = @(36.0671, 120.3826); '沈阳' = @(41.8057, 123.4315)
+  '厦门' = @(24.4798, 118.0894); '昆明' = @(25.0389, 102.7183)
+  '哈尔滨' = @(45.8038, 126.5349); '乌鲁木齐' = @(43.8256, 87.6168)
+  '福州' = @(26.0745, 119.2965); '合肥' = @(31.8206, 117.2272)
+  '济南' = @(36.6512, 117.1201); '大连' = @(38.9140, 121.6147)
+  '南宁' = @(22.8170, 108.3665); '南昌' = @(28.6820, 115.8579)
+  '贵阳' = @(26.6477, 106.6302); '太原' = @(37.8706, 112.5489)
+  '石家庄' = @(38.0428, 114.5149); '兰州' = @(36.0611, 103.8343)
+  '海口' = @(20.0444, 110.1999); '长春' = @(43.8171, 125.3235)
+}
+# api.ip.sb 返回英文城市名，映射成中文再显示
+$script:CityEn2Cn = @{
+  'Beijing'='北京'; 'Shanghai'='上海'; 'Guangzhou'='广州'; 'Shenzhen'='深圳'
+  'Chengdu'='成都'; 'Hangzhou'='杭州'; 'Wuhan'='武汉'; 'Xian'="西安"; "Xi'an"="西安"
+  'Nanjing'='南京'; 'Chongqing'='重庆'; 'Tianjin'='天津'; 'Suzhou'='苏州'
+  'Changsha'='长沙'; 'Zhengzhou'='郑州'; 'Qingdao'='青岛'; 'Shenyang'='沈阳'
+  'Xiamen'='厦门'; 'Kunming'='昆明'; 'Harbin'='哈尔滨'; 'Urumqi'='乌鲁木齐'
+  'Fuzhou'='福州'; 'Hefei'='合肥'; 'Jinan'='济南'; 'Dalian'='大连'
+  'Nanning'='南宁'; 'Nanchang'='南昌'; 'Guiyang'='贵阳'; 'Taiyuan'='太原'
+  'Shijiazhuang'='石家庄'; 'Lanzhou'='兰州'; 'Haikou'='海口'; 'Changchun'='长春'
+}
+$script:GeoFetching = $false
+$script:GeoStart = [datetime]::MinValue
+$script:GeoNextTry = [datetime]::MinValue
+$script:GeoRefreshMin = 360   # 6 小时复查一次（换城市/IP 能跟上）
+
+function Get-GeoReady { return ($null -ne $script:State.GeoLat -and $null -ne $script:State.GeoLon) }
+
+function Set-GeoCity([string]$name) {
+  # 手动选城市：写进 State，立即生效（不再看 IP）
+  if (-not $script:Cities.Contains($name)) { return }
+  $c = $script:Cities[$name]
+  $script:State.GeoLat = [double]$c[0]
+  $script:State.GeoLon = [double]$c[1]
+  $script:State.GeoCity = $name
+  $script:State.GeoIp = ''
+  $script:State.GeoAt = Get-Date
+  $script:State.GeoManual = $true
+  $script:Wx.HasData = $false      # 换了城市，旧城市的天气/日出作废
+  $script:Wx.Ready = $false
+  $script:Wx.NextTry = [datetime]::MinValue
+  SaveState
+  Apply-MiniArt
+  Update-Weather
+  Log "geo manual city=$name lat=$($c[0]) lon=$($c[1])"
+}
+
+function Set-GeoAuto {
+  # 回到自动定位
+  $script:State.GeoManual = $false
+  $script:State.GeoAt = [datetime]::MinValue
+  SaveState
+  $script:GeoNextTry = [datetime]::MinValue
+  Update-Geo
+}
+
+function Finish-Geo([double]$lat, [double]$lon, [string]$ip, [string]$city) {
+  # 请求期间用户手动选了城市：丢掉这次 IP 结果，手动优先
+  if ($script:State.GeoManual) { $script:GeoFetching = $false; Log 'geo ignore (manual picked)'; return }
+  # 坐标变了就作废旧城市的天气/日出（否则会拿新坐标配旧日出弧）
+  $moved = ($null -eq $script:State.GeoLat -or
+            [Math]::Abs([double]$script:State.GeoLat - $lat) -gt 0.05 -or
+            [Math]::Abs([double]$script:State.GeoLon - $lon) -gt 0.05)
+  $script:State.GeoLat = $lat
+  $script:State.GeoLon = $lon
+  $script:State.GeoIp = $ip
+  if ($city) { $script:State.GeoCity = $city }
+  $script:State.GeoAt = Get-Date
+  if ($moved) {
+    $script:Wx.HasData = $false
+    $script:Wx.Ready = $false
+    $script:Wx.NextTry = [datetime]::MinValue
+  }
+  SaveState
+  Apply-MiniArt
+  # 坐标没变且已有天气数据就不用重复请求（同城启动只查一次）
+  if ($moved -or -not $script:Wx.HasData) { Update-Weather }
+  Log "geo ip=$ip lat=$lat lon=$lon city=$($script:State.GeoCity) moved=$moved"
+}
+
+function Fail-Geo([string]$why) {
+  $script:GeoFetching = $false
+  $script:GeoNextTry = (Get-Date).AddSeconds(90)
+  # 有缓存位置就继续用缓存，天气照常（只影响下次复查时间）
+  Log "geo failed: $why (cached=$(Get-GeoReady))"
+}
+
+# 异步取位置，不阻塞 UI；两个源互为备份
+function Update-Geo {
+  if ($script:State.GeoManual) { return }        # 手动指定城市时不做 IP 定位
+  if ($script:GeoFetching) {
+    if (((Get-Date) - $script:GeoStart).TotalSeconds -lt 20) { return }
+    $script:GeoFetching = $false
+    Log "geo stuck >20s, unlocking"
+  }
+  $script:GeoFetching = $true
+  $script:GeoStart = Get-Date
+  try {
+    $wc = New-Object System.Net.WebClient
+    $wc.Headers.Add('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)')
+    $wc.add_DownloadStringCompleted({
+      param($s, $e)
+      try {
+        if ($null -ne $e.Error) { throw $e.Error }
+        $o = $e.Result | ConvertFrom-Json
+        $lat = [double]$o.latitude
+        $lon = [double]$o.longitude
+        $ip  = [string]$o.ip
+        $en  = [string]$o.city
+        $cn  = ''
+        if ($en -and $script:CityEn2Cn.ContainsKey($en)) { $cn = $script:CityEn2Cn[$en] }
+        elseif ($en) { $cn = $en }               # 不在表里的城市先显示英文，别硬猜
+        if (-not $cn) { $cn = [string]$o.region }
+        $script:GeoFetching = $false
+        $script:GeoNextTry = (Get-Date).AddMinutes($script:GeoRefreshMin)
+        Finish-Geo $lat $lon $ip $cn
+      } catch {
+        $script:GeoFetching = $false
+        Try-GeoBackup
+      } finally {
+        try { $s.Dispose() } catch {}
+      }
+    })
+    $wc.DownloadStringAsync([System.Uri]::new('https://api.ip.sb/geoip'))
+  } catch {
+    $script:GeoFetching = $false
+    Try-GeoBackup
+  }
+}
+
+# 备用源：ip.zxinc.org 给中文「国–省–市」，坐标查内置城市表
+function Try-GeoBackup {
+  try {
+    $wc2 = New-Object System.Net.WebClient
+    $wc2.Headers.Add('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)')
+    $wc2.add_DownloadStringCompleted({
+      param($s2, $e2)
+      try {
+        if ($null -ne $e2.Error) { throw $e2.Error }
+        $o2 = $e2.Result | ConvertFrom-Json
+        $loc = [string]$o2.location           # 中国–辽宁–沈阳
+        $parts = @($loc -split '–')
+        $ip = [string]$o2.myip
+        $cityName = ''
+        if ($parts.Count -ge 3 -and $parts[2]) { $cityName = $parts[2] }
+        elseif ($parts.Count -ge 2) { $cityName = $parts[1] }
+        $cityName = ($cityName -replace '市$', '')
+        if ($script:Cities.Contains($cityName)) {
+          $c = $script:Cities[$cityName]
+          $script:GeoNextTry = (Get-Date).AddMinutes($script:GeoRefreshMin)
+          Finish-Geo ([double]$c[0]) ([double]$c[1]) $ip $cityName
+        } else {
+          Fail-Geo "backup city not in table: $loc"
+        }
+      } catch {
+        Fail-Geo "backup: $($_.Exception.Message)"
+      } finally {
+        try { $s2.Dispose() } catch {}
+      }
+    })
+    $wc2.DownloadStringAsync([System.Uri]::new('https://ip.zxinc.org/api.php?type=json'))
+  } catch {
+    Fail-Geo "backup start: $($_.Exception.Message)"
+  }
+}
+
 function Convert-WxCode([int]$code) {
   if ($code -eq 0 -or $code -eq 1) { return 'sunny' }
   if ($code -eq 2 -or $code -eq 3 -or $code -eq 45 -or $code -eq 48) { return 'cloud' }
@@ -1041,6 +1236,10 @@ function Apply-MiniArt {
   Show-Icon $IconCloud $showCloud
   Show-Icon $IconSnow  $showSnow
   $DialLayer.Visibility = $(if ($script:Wx.Ready) { 'Visible' } else { 'Collapsed' })
+
+  # 城市名跟星期同行（「周三 · 广州」），让别人一眼看出这是本地天气；
+  # 单独放弧线下面会和云/雨图标挤在一起
+  Update-MiniWd
 
   Update-WxAnim
 }
@@ -1156,19 +1355,39 @@ function Start-DropAnim($path, $shift, [double]$delayMs) {
 }
 
 # 异步取天气，不阻塞 UI：完成回调由 Dispatcher 回到 UI 线程
-# 网络容错（2026-11-18）：接口在本机网络里间歇性被掐（TLS 握手被断，日志约四成失败）。
-# 1) 强制 TLS 1.2/1.3，规避「基础连接已经关闭」；2) 失败不清空上次成功的数据
-#    （否则太阳/云/日出弧一次性全消失，空到下次成功为止）；3) 失败 90s 后快速重试
-#    而不是干等 10 分钟；4) 请求卡死超过 45s 自动解锁，避免 WxFetching 永久卡住。
-function Update-Weather {
-  if ($script:WxFetching) {
-    # 卡死解锁：40s 还没回调就当这次失败
-    if (((Get-Date) - $script:Wx.FetchStart).TotalSeconds -lt 45) { return }
-    $script:WxFetching = $false
-    Log "weather stuck >45s, unlocking"
-  }
+# 网络容错（2026-11-18）：
+# 1) 强制 TLS 1.2/1.3，规避「基础连接已经关闭」；
+# 2) 失败不清空上次成功的数据（否则太阳/云/日出弧一次性全消失）；
+# 3) 失败 90s 后快速重试，而不是干等 10 分钟；
+# 4) 请求卡死自动解锁，避免 WxFetching 永久卡住；
+# 5) open-meteo 有多个子域，实测「api 域被掐而 historical-forecast-api 通」，
+#    所以按顺序轮换，7 秒不回来就换下一个，成功的那个存进 state 下次优先。
+$script:WxHosts = @('api.open-meteo.com', 'historical-forecast-api.open-meteo.com')
+$script:WxHostTry = 0
+$script:WxHostTmo = $null
+$script:WxWc = $null
+
+function Stop-WxTimeout {
+  if ($null -ne $script:WxHostTmo) { try { $script:WxHostTmo.Stop() } catch {} }
+}
+
+function Finish-WxFail([string]$why) {
+  Stop-WxTimeout
+  $script:WxFetching = $false
+  $script:Wx.FailCount++
+  if (-not $script:Wx.HasData) { $script:Wx.Ready = $false }
+  $script:Wx.FetchAt = Get-Date
+  $script:Wx.NextTry = (Get-Date).AddSeconds(90)
+  Log "weather failed($($script:Wx.FailCount)): $why"
+  try { Apply-MiniArt } catch {}
+}
+
+function Try-WxHost([int]$idx) {
+  if ($idx -ge $script:WxHosts.Count) { Finish-WxFail 'all hosts failed'; return }
+  $script:WxHostTry = $idx
   $script:WxFetching = $true
   $script:Wx.FetchStart = Get-Date
+  $h = $script:WxHosts[$idx]
   try {
     try {
       $sp = [System.Net.SecurityProtocolType]::Tls12
@@ -1177,13 +1396,21 @@ function Update-Weather {
       }
       [System.Net.ServicePointManager]::SecurityProtocol = $sp
     } catch {}
-    $url = 'https://api.open-meteo.com/v1/forecast?latitude=23.12&longitude=113.25' +
-           '&current=weather_code&daily=sunrise,sunset&timezone=Asia%2FShanghai&forecast_days=1'
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $latS = ([double]$script:State.GeoLat).ToString('0.####', $inv)
+    $lonS = ([double]$script:State.GeoLon).ToString('0.####', $inv)
+    # timezone=auto：日出日落按当地时区算（换城市也不会错 40 分钟）
+    $url = "https://$h/v1/forecast?latitude=$latS&longitude=$lonS" +
+           '&current=weather_code&daily=sunrise,sunset&timezone=auto&forecast_days=1'
     $wc = New-Object System.Net.WebClient
+    $wc.Headers.Add('User-Agent', 'DeadlineCalendar/1.1')
+    $script:WxWc = $wc
     $wc.add_DownloadStringCompleted({
       param($s, $e)
+      Stop-WxTimeout
       $script:WxFetching = $false
       try {
+        if ($e.Cancelled) { throw 'timeout(7s)' }
         if ($null -ne $e.Error) { throw $e.Error }
         $o = $e.Result | ConvertFrom-Json
         $script:Wx.Kind = Convert-WxCode ([int]$o.current.weather_code)
@@ -1195,8 +1422,18 @@ function Update-Weather {
         $script:Wx.HasData = $true
         $script:Wx.FailCount = 0
         $script:Wx.NextTry = (Get-Date).AddMinutes($script:WxRefreshMin)
-        Log "weather ok kind=$($script:Wx.Kind) sunrise=$($script:Wx.Sunrise) sunset=$($script:Wx.Sunset)"
+        $hostOk = $script:WxHosts[$script:WxHostTry]
+        if ($script:State.WxHost -ne $hostOk) { $script:State.WxHost = $hostOk; SaveState }
+        Log "weather ok host=$hostOk kind=$($script:Wx.Kind) sunrise=$($script:Wx.Sunrise) sunset=$($script:Wx.Sunset) city=$($script:State.GeoCity)"
       } catch {
+        $next = $script:WxHostTry + 1
+        if ($next -lt $script:WxHosts.Count) {
+          Log "weather host $($script:WxHosts[$script:WxHostTry]) fail: $($_.Exception.Message) -> next"
+          try { $s.Dispose() } catch {}
+          try { Apply-MiniArt } catch {}
+          Try-WxHost $next
+          return
+        }
         $script:Wx.FailCount++
         # 老数据留着：失败只是没更新，不让图标和日出弧凭空消失
         if (-not $script:Wx.HasData) { $script:Wx.Ready = $false }
@@ -1208,14 +1445,37 @@ function Update-Weather {
         try { Apply-MiniArt } catch { Log "art failed: $_" }
       }
     })
+    # 7 秒不回就取消，换下一个域（WebClient 默认要等 100 秒，首屏等不起）
+    if ($null -eq $script:WxHostTmo) {
+      $script:WxHostTmo = New-Object System.Windows.Threading.DispatcherTimer
+      $script:WxHostTmo.Interval = [TimeSpan]::FromSeconds(7)
+      $script:WxHostTmo.Add_Tick({
+        Stop-WxTimeout
+        try { if ($null -ne $script:WxWc) { $script:WxWc.CancelAsync() } } catch {}
+      })
+    }
+    $script:WxHostTmo.Start()
     $wc.DownloadStringAsync([System.Uri]::new($url))
   } catch {
     $script:WxFetching = $false
-    if (-not $script:Wx.HasData) { $script:Wx.Ready = $false }
-    $script:Wx.FetchAt = Get-Date
-    $script:Wx.NextTry = (Get-Date).AddSeconds(90)
-    Log "weather start failed: $_"
+    $next = $idx + 1
+    if ($next -lt $script:WxHosts.Count) { Try-WxHost $next }
+    else { Finish-WxFail "start failed: $_" }
   }
+}
+
+function Update-Weather {
+  # 位置还没定下来时不请求天气：宁可空着，也不能拿错的坐标去取（原来写死深圳就是这个毛病）
+  if (-not (Get-GeoReady)) {
+    if ($script:Wx.HasData) { $script:Wx.Ready = $true }   # 有旧数据就继续显示
+    return
+  }
+  if ($script:WxFetching) {
+    if (((Get-Date) - $script:Wx.FetchStart).TotalSeconds -lt 20) { return }
+    $script:WxFetching = $false
+    Log "weather stuck >20s, unlocking"
+  }
+  Try-WxHost 0
 }
 
 # 每分钟校准一次图标位置（太阳沿弧线走），每 10 分钟重新取一次天气
@@ -1229,6 +1489,8 @@ function Start-WxTimers {
     $script:WxTimer.Add_Tick({
       $now = Get-Date
       if ($now.Date -ne $script:MiniDay) { RenderAll }
+      # 位置复查：手动选城市时不动；IP 模式下 6 小时一次，失败则 90s 后重试
+      if (-not $script:State.GeoManual -and $now -ge $script:GeoNextTry) { Update-Geo }
       if ($now -ge $script:Wx.NextTry) { Update-Weather }
       Apply-MiniArt
     })
@@ -1238,7 +1500,9 @@ function Start-WxTimers {
     $script:BootTimer.Interval = [TimeSpan]::FromMilliseconds(700)
     $script:BootTimer.Add_Tick({
       $script:BootTimer.Stop()
-      Update-Weather
+      # 有缓存位置先用缓存取天气（保证一开机就有东西看），再后台复查 IP 是否换了城市
+      if (Get-GeoReady) { Update-Weather }
+      if (-not $script:State.GeoManual) { Update-Geo }
       $script:WxTimer.Start()
     })
   }
@@ -1246,10 +1510,16 @@ function Start-WxTimers {
 }
 
 # ======================= 渲染：小方块 =======================
+function Update-MiniWd {
+  $wd = '周' + '日一二三四五六'[[int](Get-Date).DayOfWeek]
+  $gc = [string]$script:State.GeoCity
+  $MiniWd.Text = if ($gc) { "$wd · $gc" } else { $wd }
+}
+
 function RenderMini {
   $t = Get-Date
   $MiniDate.Text = "$($t.Day)"
-  $MiniWd.Text = '周' + '日一二三四五六'[[int]$t.DayOfWeek]
+  Update-MiniWd
   $script:MiniDay = $t.Date
   Apply-MiniArt
 }
@@ -1624,7 +1894,9 @@ function Finish-Anim {
     $script:State.Left = [double]$win.Left
     $script:State.Top  = [double]$win.Top
     Apply-MiniArt
-    if (-not $script:Wx.Ready) { Update-Weather }
+    if (-not $script:Wx.Ready) {
+      if (Get-GeoReady) { Update-Weather } else { Update-Geo }
+    }
   } else {
     $FullView.Width   = $script:W
     $FullView.Height  = $script:H
@@ -1810,6 +2082,15 @@ function Set-AutoStart([bool]$on) {
 }
 
 $script:Tray = $null
+
+function Sync-GeoMenu {
+  if ($null -eq $script:TrayGeoAuto) { return }
+  $script:TrayGeoAuto.Checked = -not [bool]$script:State.GeoManual
+  foreach ($k in @($script:TrayGeoItems.Keys)) {
+    $script:TrayGeoItems[$k].Checked = ([bool]$script:State.GeoManual -and $script:State.GeoCity -eq $k)
+  }
+}
+
 function Setup-Tray {
   $ni = New-Object System.Windows.Forms.NotifyIcon
   $ni.Icon = New-TrayIcon
@@ -1862,6 +2143,36 @@ function Setup-Tray {
   })
   $script:TrayMiSun = $miSun
 
+  # 位置：默认自动定位（IP）。IP 在部分公司网络 / VPN 下会定到总部机房，
+  # 所以必须留手动选城市的口子（2026-11-18 用户要求）。
+  $miGeo = New-Object System.Windows.Forms.ToolStripMenuItem('位置')
+  $miGeoAuto = New-Object System.Windows.Forms.ToolStripMenuItem('自动定位（IP）')
+  $miGeoAuto.CheckOnClick = $false
+  $miGeoAuto.Checked = -not [bool]$script:State.GeoManual
+  $miGeoAuto.Add_Click({
+    Set-GeoAuto
+    Sync-GeoMenu
+  })
+  $script:TrayGeoAuto = $miGeoAuto
+  $null = $miGeo.DropDownItems.Add($miGeoAuto)
+  $null = $miGeo.DropDownItems.Add('-')
+
+  $script:TrayGeoItems = @{}
+  foreach ($cn in @($script:Cities.Keys)) {
+    $miC = New-Object System.Windows.Forms.ToolStripMenuItem($cn)
+    $miC.CheckOnClick = $false
+    $miC.Checked = ([bool]$script:State.GeoManual -and $script:State.GeoCity -eq $cn)
+    $miC.Add_Click({
+      param($s, $e)
+      Set-GeoCity ([string]$s.Text)
+      Sync-GeoMenu
+    })
+    $null = $miGeo.DropDownItems.Add($miC)
+    $script:TrayGeoItems[$cn] = $miC
+  }
+  $null = $menu.Items.Add($miGeo)
+  $script:TrayMiGeo = $miGeo
+
   $null = $menu.Items.Add('-')
 
   $miRestart = $menu.Items.Add('重启')
@@ -1890,6 +2201,11 @@ function Setup-Tray {
 # ======================= 启动 =======================
 LoadData
 LoadState
+
+# 上次成功的天气域排到最前，省掉启动时白等一次 7 秒超时
+if ($script:State.WxHost -and ($script:WxHosts -contains $script:State.WxHost)) {
+  $script:WxHosts = @($script:State.WxHost) + @($script:WxHosts | Where-Object { $_ -ne $script:State.WxHost })
+}
 
 $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 if ($null -ne $script:State.Left -and $null -ne $script:State.Top) {
