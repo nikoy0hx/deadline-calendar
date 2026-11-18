@@ -321,19 +321,19 @@ $xaml = @'
                        Fill="{StaticResource MoonGlowBrush}" Visibility="Collapsed"/>
               <Path x:Name="CloudCrescent" Width="66" Height="66" Stretch="None" Fill="#E8EFFC" Visibility="Collapsed"/>
               <Path x:Name="CloudBody" Width="66" Height="66" Stretch="None" Fill="{StaticResource CloudDayBrush}"/>
-              <Path x:Name="CloudDrop1" Width="66" Height="66" Stretch="None" Stroke="#9EC8F2" StrokeThickness="0.95"
+              <Path x:Name="CloudDrop1" Width="66" Height="66" Stretch="None" Stroke="#9EC8F2" StrokeThickness="1.4"
                     StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed">
                 <Path.RenderTransform>
                   <TranslateTransform x:Name="DropShift1" X="0" Y="0"/>
                 </Path.RenderTransform>
               </Path>
-              <Path x:Name="CloudDrop2" Width="66" Height="66" Stretch="None" Stroke="#9EC8F2" StrokeThickness="0.95"
+              <Path x:Name="CloudDrop2" Width="66" Height="66" Stretch="None" Stroke="#9EC8F2" StrokeThickness="1.4"
                     StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed">
                 <Path.RenderTransform>
                   <TranslateTransform x:Name="DropShift2" X="0" Y="0"/>
                 </Path.RenderTransform>
               </Path>
-              <Path x:Name="CloudDrop3" Width="66" Height="66" Stretch="None" Stroke="#9EC8F2" StrokeThickness="0.95"
+              <Path x:Name="CloudDrop3" Width="66" Height="66" Stretch="None" Stroke="#9EC8F2" StrokeThickness="1.4"
                     StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed">
                 <Path.RenderTransform>
                   <TranslateTransform x:Name="DropShift3" X="0" Y="0"/>
@@ -957,10 +957,11 @@ function Initialize-MiniArt {
   $CloudCrescent.Data = [System.Windows.Media.Geometry]::Combine($co, $cc,
     [System.Windows.Media.GeometryCombineMode]::Exclude, [System.Windows.Media.Transform]$null)
 
-  # 雨滴
-  $CloudDrop1.Data = New-LG 31.25 35.55 30.75 37.45
-  $CloudDrop2.Data = New-LG 33.45 35.55 32.95 37.45
-  $CloudDrop3.Data = New-LG 35.35 35.45 34.85 37.35
+  # 雨滴（无云·斜雨线，2026-11-18 用户拍板 E 方案）：雨天不显示云，只画三根粗斜雨线，
+  # 几何画在画布中心 (33,33) 附近（无云时图标压线点=雨滴组中心）
+  $CloudDrop1.Data = New-LG 31.9 30.8 30.9 34.5
+  $CloudDrop2.Data = New-LG 33.9 30.2 32.9 33.9
+  $CloudDrop3.Data = New-LG 35.9 30.8 34.9 34.5
 
   # 雪：6 主枝 + 每枝在 1.65 处向两侧 ±60° 伸 0.92 侧枝
   $sg = New-Object System.Windows.Media.GeometryGroup
@@ -1233,6 +1234,15 @@ function Apply-MiniArt {
       $CloudDrift.Opacity = $(if ($night) { 0.88 } else { 0.93 })
       $CloudCrescent.Visibility = $(if ($night) { 'Visible' } else { 'Collapsed' })
       $CloudGlow.Visibility = $(if ($night) { 'Visible' } else { 'Collapsed' })
+      if ($rain) {
+        # 雨天只留雨、不要云（2026-11-18 用户拍板 E 方案）：藏云身，IconCloud 画布只承载雨滴；
+        # 多云/阴天仍走白云，互不影响
+        $CloudBody.Visibility = 'Collapsed'
+        $CloudCrescent.Visibility = 'Collapsed'
+        $CloudGlow.Visibility = 'Collapsed'
+      } else {
+        $CloudBody.Visibility = 'Visible'
+      }
       $dv = $(if ($rain) { 'Visible' } else { 'Collapsed' })
       $CloudDrop1.Visibility = $dv
       $CloudDrop2.Visibility = $dv
