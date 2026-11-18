@@ -977,7 +977,9 @@ function Show-Icon($c, [bool]$on) {
 }
 
 # ---- 天气状态 ----
-$script:Wx = @{ Ready = $false; Kind = 'sunny'; Sunrise = 410; Sunset = 1020; FetchAt = [datetime]::MinValue }
+$script:Wx = @{ Ready = $false; HasData = $false; Kind = 'sunny'; Sunrise = 410; Sunset = 1020
+                FetchAt = [datetime]::MinValue; NextTry = [datetime]::MinValue
+                FetchStart = [datetime]::MinValue; FailCount = 0 }
 $script:WxFetching = $false
 $script:MiniDay = (Get-Date).Date
 
@@ -1154,10 +1156,27 @@ function Start-DropAnim($path, $shift, [double]$delayMs) {
 }
 
 # 异步取天气，不阻塞 UI：完成回调由 Dispatcher 回到 UI 线程
+# 网络容错（2026-11-18）：接口在本机网络里间歇性被掐（TLS 握手被断，日志约四成失败）。
+# 1) 强制 TLS 1.2/1.3，规避「基础连接已经关闭」；2) 失败不清空上次成功的数据
+#    （否则太阳/云/日出弧一次性全消失，空到下次成功为止）；3) 失败 90s 后快速重试
+#    而不是干等 10 分钟；4) 请求卡死超过 45s 自动解锁，避免 WxFetching 永久卡住。
 function Update-Weather {
-  if ($script:WxFetching) { return }
+  if ($script:WxFetching) {
+    # 卡死解锁：40s 还没回调就当这次失败
+    if (((Get-Date) - $script:Wx.FetchStart).TotalSeconds -lt 45) { return }
+    $script:WxFetching = $false
+    Log "weather stuck >45s, unlocking"
+  }
   $script:WxFetching = $true
+  $script:Wx.FetchStart = Get-Date
   try {
+    try {
+      $sp = [System.Net.SecurityProtocolType]::Tls12
+      if ([Enum]::GetNames([System.Net.SecurityProtocolType]) -contains 'Tls13') {
+        $sp = $sp -bor [System.Net.SecurityProtocolType]::Tls13
+      }
+      [System.Net.ServicePointManager]::SecurityProtocol = $sp
+    } catch {}
     $url = 'https://api.open-meteo.com/v1/forecast?latitude=23.12&longitude=113.25' +
            '&current=weather_code&daily=sunrise,sunset&timezone=Asia%2FShanghai&forecast_days=1'
     $wc = New-Object System.Net.WebClient
@@ -1173,10 +1192,16 @@ function Update-Weather {
         $script:Wx.Sunrise = $sr.Hour * 60 + $sr.Minute
         $script:Wx.Sunset = $ss.Hour * 60 + $ss.Minute
         $script:Wx.Ready = $true
+        $script:Wx.HasData = $true
+        $script:Wx.FailCount = 0
+        $script:Wx.NextTry = (Get-Date).AddMinutes($script:WxRefreshMin)
         Log "weather ok kind=$($script:Wx.Kind) sunrise=$($script:Wx.Sunrise) sunset=$($script:Wx.Sunset)"
       } catch {
-        $script:Wx.Ready = $false
-        Log "weather failed: $($_.Exception.Message)"
+        $script:Wx.FailCount++
+        # 老数据留着：失败只是没更新，不让图标和日出弧凭空消失
+        if (-not $script:Wx.HasData) { $script:Wx.Ready = $false }
+        $script:Wx.NextTry = (Get-Date).AddSeconds(90)
+        Log "weather failed($($script:Wx.FailCount)): $($_.Exception.Message)"
       } finally {
         $script:Wx.FetchAt = Get-Date
         try { $s.Dispose() } catch {}
@@ -1186,8 +1211,9 @@ function Update-Weather {
     $wc.DownloadStringAsync([System.Uri]::new($url))
   } catch {
     $script:WxFetching = $false
-    $script:Wx.Ready = $false
+    if (-not $script:Wx.HasData) { $script:Wx.Ready = $false }
     $script:Wx.FetchAt = Get-Date
+    $script:Wx.NextTry = (Get-Date).AddSeconds(90)
     Log "weather start failed: $_"
   }
 }
@@ -1203,7 +1229,7 @@ function Start-WxTimers {
     $script:WxTimer.Add_Tick({
       $now = Get-Date
       if ($now.Date -ne $script:MiniDay) { RenderAll }
-      if (($now - $script:Wx.FetchAt).TotalMinutes -ge $script:WxRefreshMin) { Update-Weather }
+      if ($now -ge $script:Wx.NextTry) { Update-Weather }
       Apply-MiniArt
     })
   }
