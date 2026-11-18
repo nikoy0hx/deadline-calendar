@@ -357,19 +357,19 @@ $xaml = @'
         <TextBlock x:Name="MiniDate" Text="10" FontSize="21" FontWeight="SemiBold" Foreground="#F1F5FD"
                    HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,9,0,0"
                    LineHeight="22" LineStackingStrategy="BlockLineHeight"/>
-        <TextBlock x:Name="MiniWd" Text="周三" FontSize="7.5" Foreground="#66FFFFFF"
+        <TextBlock x:Name="MiniWd" Text="周三" FontSize="9" Foreground="#66FFFFFF"
                    HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,33,0,0"/>
         <!-- 左侧小竖条：城市竖排 + 温度横排（2026-11-18 方案1 拍板）。
              Border 不裁剪子元素，条从方块左缘延展出去（和猫溢出顶边同一机制）；
              没有天气数据时整个藏起来 -->
-        <Border x:Name="MiniStrip" Width="12" Height="66" CornerRadius="6" BorderThickness="1"
+        <Border x:Name="MiniStrip" Width="16" Height="66" CornerRadius="5" BorderThickness="1"
                 BorderBrush="#1DFFFFFF" Background="{StaticResource MiniGlass}"
-                HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-12,0,0,0"
+                HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-16,0,0,0"
                 IsHitTestVisible="False" Visibility="Collapsed">
           <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
             <TextBlock x:Name="StripCity" FontSize="7.5" Foreground="#66FFFFFF" TextAlignment="Center"
                        LineHeight="10" LineStackingStrategy="BlockLineHeight"/>
-            <TextBlock x:Name="StripTemp" FontSize="7" Foreground="#9EFFFFFF" TextAlignment="Center"
+            <TextBlock x:Name="StripTemp" FontSize="7.5" Foreground="#9EFFFFFF" TextAlignment="Center"
                        Margin="0,6,0,0"/>
           </StackPanel>
         </Border>
@@ -2591,8 +2591,8 @@ if ($MiniTest.IsPresent) {
   # 把小方块按 8 倍渲染成 PNG，用来核对图标是否落在虚线上、形状是否正确。
   # 窗口比方块宽 12px：左侧小竖条从方块左缘延展出去（2026-11-18），窗口窄了会被裁
   $ShotDir = 'C:\Users\Administrator\WorkBuddy\2026-11-10-10-29-56'
-  $p = Get-ClampedPos ([double]$win.Left + ($script:W - $script:CW)) ([double]$win.Top + ($script:H - $script:CH)) ($script:CW + 12) ($script:CH + 22)
-  $win.Width = $script:CW + 12; $win.Height = $script:CH + 22; $win.Left = $p[0]; $win.Top = $p[1]
+  $p = Get-ClampedPos ([double]$win.Left + ($script:W - $script:CW)) ([double]$win.Top + ($script:H - $script:CH)) ($script:CW + 16) ($script:CH + 22)
+  $win.Width = $script:CW + 16; $win.Height = $script:CH + 22; $win.Left = $p[0]; $win.Top = $p[1]
   $FullView.Visibility = 'Collapsed'
   $MiniView.Visibility = 'Visible'
   $script:IsMini = $true
@@ -2607,7 +2607,7 @@ if ($MiniTest.IsPresent) {
 
   function SnapMini([string]$name) {
     # 连猫一起截：窗口高 66+22（猫在方块上方 22px 内），宽 66+12（竖条在方块左侧），画面 8 倍
-    $bmp = New-Object System.Windows.Media.Imaging.RenderTargetBitmap(624, 704, 768, 768, [System.Windows.Media.PixelFormats]::Pbgra32)
+    $bmp = New-Object System.Windows.Media.Imaging.RenderTargetBitmap(656, 704, 768, 768, [System.Windows.Media.PixelFormats]::Pbgra32)
     $bmp.Render($Root)
     $enc = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
     $enc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($bmp))
