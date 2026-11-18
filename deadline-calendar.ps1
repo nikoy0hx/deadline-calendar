@@ -359,6 +359,20 @@ $xaml = @'
                    LineHeight="22" LineStackingStrategy="BlockLineHeight"/>
         <TextBlock x:Name="MiniWd" Text="周三" FontSize="7.5" Foreground="#66FFFFFF"
                    HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,33,0,0"/>
+        <!-- 左侧小竖条：城市竖排 + 温度横排（2026-11-18 方案1 拍板）。
+             Border 不裁剪子元素，条从方块左缘延展出去（和猫溢出顶边同一机制）；
+             没有天气数据时整个藏起来 -->
+        <Border x:Name="MiniStrip" Width="12" Height="66" CornerRadius="6" BorderThickness="1"
+                BorderBrush="#1DFFFFFF" Background="{StaticResource MiniGlass}"
+                HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-12,0,0,0"
+                IsHitTestVisible="False" Visibility="Collapsed">
+          <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+            <TextBlock x:Name="StripCity" FontSize="7.5" Foreground="#66FFFFFF" TextAlignment="Center"
+                       LineHeight="10" LineStackingStrategy="BlockLineHeight"/>
+            <TextBlock x:Name="StripTemp" FontSize="7" Foreground="#9EFFFFFF" TextAlignment="Center"
+                       Margin="0,6,0,0"/>
+          </StackPanel>
+        </Border>
         <!-- 猫：趴在方块顶边上。Border 不裁剪圆角外的子元素，猫可以溢出到方块上方；
              y=21 是方块顶边（画布顶部向上偏移 21），腿和尾巴垂进方块前脸 -->
         <Canvas x:Name="CatLayer" Width="66" Height="44" HorizontalAlignment="Left" VerticalAlignment="Top"
@@ -441,6 +455,9 @@ $AddBox      = $win.FindName('AddBox')
 $FootText    = $win.FindName('FootText')
 $MiniDate    = $win.FindName('MiniDate')
 $MiniWd      = $win.FindName('MiniWd')
+$MiniStrip   = $win.FindName('MiniStrip')
+$StripCity   = $win.FindName('StripCity')
+$StripTemp   = $win.FindName('StripTemp')
 $CatLayer    = $win.FindName('CatLayer')
 $CatTailRot  = $win.FindName('CatTailRot')
 $TipLayer    = $win.FindName('TipLayer')
@@ -1606,25 +1623,25 @@ function Start-WxTimers {
 }
 
 # ======================= 渲染：小方块 =======================
+# 方块里只留星期；城市+温度挪到左侧小竖条（2026-11-18 用户拍板方案1）：
+# 城市逐字竖排（海/珠），温度横排在下（21°，稍亮的白）。
+# 竖条只在有城市或温度时显示；城市字数不固定（乌鲁木齐=4字），StackPanel 居中能自动适配。
 function Update-MiniWd {
-  $wd = '周' + '日一二三四五六'[[int](Get-Date).DayOfWeek]
-  # 手动选了区只显示区名（用户拍板「周三 · 海珠」格式，去「区」字尾）；自动定位显示市名
+  $MiniWd.Text = '周' + '日一二三四五六'[[int](Get-Date).DayOfWeek]
+
+  # 手动选了区只显示区名（去「区」字尾，海珠区→海珠）；自动定位显示市名
   $gd = [string]$script:State.GeoDistrict
   $disp = if ($gd) { $gd -replace '区$', '' } else { [string]$script:State.GeoCity }
-  # 温度跟星期同行（2026-11-18 用户拍板方案 A）：「周三 · 海珠 21°」。
-  # 温度用稍亮一点的白，跟前面的灰字区分开；没取到温度就不拼，保持原样
-  $base = if ($disp) { "$wd · $disp" } else { $wd }
-  if ($script:Wx.HasData -and $null -ne $script:Wx.Temp) {
+  $hasCity = $disp -ne ''
+  $hasTemp = $script:Wx.HasData -and $null -ne $script:Wx.Temp
+
+  $MiniStrip.Visibility = if ($hasCity -or $hasTemp) { 'Visible' } else { 'Collapsed' }
+  if ($hasCity) { $StripCity.Text = ($disp.ToCharArray() -join "`n") } else { $StripCity.Text = '' }
+  if ($hasTemp) {
     $inv = [System.Globalization.CultureInfo]::InvariantCulture
-    $tStr = [Math]::Round([double]$script:Wx.Temp).ToString('0', $inv)
-    $MiniWd.Inlines.Clear()
-    [void]$MiniWd.Inlines.Add((New-Object System.Windows.Documents.Run -Property @{ Text = "$base " }))
-    [void]$MiniWd.Inlines.Add((New-Object System.Windows.Documents.Run -Property @{
-      Text = "$tStr°"; Foreground = [System.Windows.Media.SolidColorBrush]::new(
-        [System.Windows.Media.Color]::FromArgb(0x9E, 0xFF, 0xFF, 0xFF)) }))
+    $StripTemp.Text = [Math]::Round([double]$script:Wx.Temp).ToString('0', $inv) + '°'
   } else {
-    $MiniWd.Inlines.Clear()
-    [void]$MiniWd.Inlines.Add((New-Object System.Windows.Documents.Run -Property @{ Text = $base }))
+    $StripTemp.Text = ''
   }
 }
 
@@ -2571,20 +2588,26 @@ if ($TipTest.IsPresent) {
 }
 
 if ($MiniTest.IsPresent) {
-  # 把小方块按 8 倍渲染成 PNG，用来核对图标是否落在虚线上、形状是否正确
+  # 把小方块按 8 倍渲染成 PNG，用来核对图标是否落在虚线上、形状是否正确。
+  # 窗口比方块宽 12px：左侧小竖条从方块左缘延展出去（2026-11-18），窗口窄了会被裁
   $ShotDir = 'C:\Users\Administrator\WorkBuddy\2026-11-10-10-29-56'
-  $p = Get-ClampedPos ([double]$win.Left + ($script:W - $script:CW)) ([double]$win.Top + ($script:H - $script:CH)) $script:CW ($script:CH + 22)
-  $win.Width = $script:CW; $win.Height = $script:CH + 22; $win.Left = $p[0]; $win.Top = $p[1]
+  $p = Get-ClampedPos ([double]$win.Left + ($script:W - $script:CW)) ([double]$win.Top + ($script:H - $script:CH)) ($script:CW + 12) ($script:CH + 22)
+  $win.Width = $script:CW + 12; $win.Height = $script:CH + 22; $win.Left = $p[0]; $win.Top = $p[1]
   $FullView.Visibility = 'Collapsed'
   $MiniView.Visibility = 'Visible'
   $script:IsMini = $true
+  # 注入代表状态：手动选海珠 + 当前 21.1°，竖条才有东西可看
+  $script:State.GeoDistrict = '海珠区'
+  $script:State.GeoCity = '广州'
+  $script:Wx.HasData = $true
+  $script:Wx.Temp = 21.1
   RenderMini
   $win.Show()
   $win.UpdateLayout()
 
   function SnapMini([string]$name) {
-    # 连猫一起截：窗口高 66+22（猫在方块上方 22px 内），画面 8 倍
-    $bmp = New-Object System.Windows.Media.Imaging.RenderTargetBitmap(528, 704, 768, 768, [System.Windows.Media.PixelFormats]::Pbgra32)
+    # 连猫一起截：窗口高 66+22（猫在方块上方 22px 内），宽 66+12（竖条在方块左侧），画面 8 倍
+    $bmp = New-Object System.Windows.Media.Imaging.RenderTargetBitmap(624, 704, 768, 768, [System.Windows.Media.PixelFormats]::Pbgra32)
     $bmp.Render($Root)
     $enc = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
     $enc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($bmp))
