@@ -13,3 +13,4 @@ test-sunfirst/drag.log
 # 临时产物
 *.raw
 *.bmp
+district-cache/

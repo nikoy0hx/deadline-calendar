@@ -80,8 +80,9 @@ function SaveData {
 
 # ======================= 状态 =======================
 # Geo*: 位置缓存。GeoManual=$true 表示用户在托盘里手动指定了城市，不再用 IP 定位。
+# GeoDistrict: 手动选的区名（如「海珠区」），空=市级。显示时去掉「区」字尾（海珠区→海珠）。
 $script:State = @{ Left = $null; Top = $null; Collapsed = $true; SunFirst = $false
-                   GeoLat = $null; GeoLon = $null; GeoCity = ''; GeoIp = ''; GeoAt = [datetime]::MinValue
+                   GeoLat = $null; GeoLon = $null; GeoCity = ''; GeoDistrict = ''; GeoIp = ''; GeoAt = [datetime]::MinValue
                    GeoManual = $false; WxHost = '' }
 function LoadState {
   if (Test-Path $StateFile) {
@@ -96,6 +97,7 @@ function LoadState {
         if ($null -ne $o.GeoLat) { $script:State.GeoLat = [double]$o.GeoLat }
         if ($null -ne $o.GeoLon) { $script:State.GeoLon = [double]$o.GeoLon }
         if ($null -ne $o.GeoCity) { $script:State.GeoCity = [string]$o.GeoCity }
+        if ($null -ne $o.GeoDistrict) { $script:State.GeoDistrict = [string]$o.GeoDistrict }
         if ($null -ne $o.GeoIp) { $script:State.GeoIp = [string]$o.GeoIp }
         if ($null -ne $o.GeoManual) { $script:State.GeoManual = [bool]$o.GeoManual }
         if ($null -ne $o.WxHost) { $script:State.WxHost = [string]$o.WxHost }
@@ -112,7 +114,8 @@ function SaveState {
     $o = @{ Left = $script:State.Left; Top = $script:State.Top; Collapsed = $script:State.Collapsed
             SunFirst = [bool]$script:State.SunFirst
             GeoLat = $script:State.GeoLat; GeoLon = $script:State.GeoLon
-            GeoCity = [string]$script:State.GeoCity; GeoIp = [string]$script:State.GeoIp
+            GeoCity = [string]$script:State.GeoCity; GeoDistrict = [string]$script:State.GeoDistrict
+            GeoIp = [string]$script:State.GeoIp
             GeoAt = $script:State.GeoAt.ToString('o'); GeoManual = [bool]$script:State.GeoManual
             WxHost = [string]$script:State.WxHost }
     [System.IO.File]::WriteAllText($StateFile, ($o | ConvertTo-Json), (New-Object System.Text.UTF8Encoding $false))
@@ -1035,6 +1038,17 @@ $script:Cities = [ordered]@{
   '石家庄' = @(38.0428, 114.5149); '兰州' = @(36.0611, 103.8343)
   '海口' = @(20.0444, 110.1999); '长春' = @(43.8171, 125.3235)
 }
+# 城市 adcode（阿里 DataV 区级边界数据用）。直辖市用省级 adcode（区的 geojson 挂在省级下）。
+$script:CityAdcodes = @{
+  '北京' = '110000'; '上海' = '310000'; '广州' = '440100'; '深圳' = '440300'
+  '成都' = '510100'; '杭州' = '330100'; '武汉' = '420100'; '西安' = '610100'
+  '南京' = '320100'; '重庆' = '500000'; '天津' = '120000'; '苏州' = '320500'
+  '长沙' = '430100'; '郑州' = '410100'; '青岛' = '370200'; '沈阳' = '210100'
+  '厦门' = '350200'; '昆明' = '530100'; '哈尔滨' = '230100'; '乌鲁木齐' = '650100'
+  '福州' = '350100'; '合肥' = '340100'; '济南' = '370100'; '大连' = '210200'
+  '南宁' = '450100'; '南昌' = '360100'; '贵阳' = '520100'; '太原' = '140100'
+  '石家庄' = '130100'; '兰州' = '620100'; '海口' = '460100'; '长春' = '220100'
+}
 # api.ip.sb 返回英文城市名，映射成中文再显示
 $script:CityEn2Cn = @{
   'Beijing'='北京'; 'Shanghai'='上海'; 'Guangzhou'='广州'; 'Shenzhen'='深圳'
@@ -1060,6 +1074,7 @@ function Set-GeoCity([string]$name) {
   $script:State.GeoLat = [double]$c[0]
   $script:State.GeoLon = [double]$c[1]
   $script:State.GeoCity = $name
+  $script:State.GeoDistrict = ''
   $script:State.GeoIp = ''
   $script:State.GeoAt = Get-Date
   $script:State.GeoManual = $true
@@ -1076,9 +1091,64 @@ function Set-GeoAuto {
   # 回到自动定位
   $script:State.GeoManual = $false
   $script:State.GeoAt = [datetime]::MinValue
+  $script:State.GeoDistrict = ''
   SaveState
   $script:GeoNextTry = [datetime]::MinValue
   Update-Geo
+}
+
+# 手动选区（2026-11-18 用户要求精确到区）：坐标用区中心点，天气/日出按区算
+function Set-GeoDistrict([string]$city, [string]$district, [double]$lat, [double]$lon) {
+  $script:State.GeoLat = $lat
+  $script:State.GeoLon = $lon
+  $script:State.GeoCity = $city
+  $script:State.GeoDistrict = $district
+  $script:State.GeoIp = ''
+  $script:State.GeoAt = Get-Date
+  $script:State.GeoManual = $true
+  $script:Wx.HasData = $false      # 换了位置，旧天气/日出作废
+  $script:Wx.Ready = $false
+  $script:Wx.NextTry = [datetime]::MinValue
+  SaveState
+  Apply-MiniArt
+  Update-Weather
+  Log "geo manual district=$district city=$city lat=$lat lon=$lon"
+}
+
+# 区列表：DataV geojson（区名 + 区政府驻地坐标）。区划几乎不变，本地永久缓存。
+function Get-Districts([string]$adcode) {
+  $out = @()
+  $cacheDir = Join-Path $AppDir 'district-cache'
+  $cache = Join-Path $cacheDir ($adcode + '.json')
+  $raw = $null
+  try {
+    if (Test-Path $cache) {
+      $raw = Get-Content $cache -Raw -Encoding UTF8
+    } else {
+      $req = [System.Net.HttpWebRequest]::Create("https://geo.datav.aliyun.com/areas_v3/bound/${adcode}_full.json")
+      $req.Timeout = 5000
+      $req.ReadWriteTimeout = 5000
+      $req.UserAgent = 'deadline-calendar-widget'
+      $resp = $req.GetResponse()
+      $sr = New-Object System.IO.StreamReader($resp.GetResponseStream(), [System.Text.Encoding]::UTF8)
+      $raw = $sr.ReadToEnd()
+      $sr.Close(); $resp.Close()
+      if (-not (Test-Path $cacheDir)) { New-Item -ItemType Directory -Path $cacheDir | Out-Null }
+      [System.IO.File]::WriteAllText($cache, $raw, (New-Object System.Text.UTF8Encoding $false))
+    }
+    $o = $raw | ConvertFrom-Json
+    foreach ($f in $o.features) {
+      $p = $f.properties
+      $c = $p.center
+      if ($null -eq $c) { $c = $p.centroid }
+      if ($null -ne $c -and @($c).Count -ge 2) {
+        $out += @{ Name = [string]$p.name; Lon = [double]$c[0]; Lat = [double]$c[1] }
+      }
+    }
+  } catch {
+    Log "districts fetch failed: $($_.Exception.Message)"
+  }
+  return @($out)
 }
 
 function Finish-Geo([double]$lat, [double]$lon, [string]$ip, [string]$city) {
@@ -1091,6 +1161,7 @@ function Finish-Geo([double]$lat, [double]$lon, [string]$ip, [string]$city) {
   $script:State.GeoLat = $lat
   $script:State.GeoLon = $lon
   $script:State.GeoIp = $ip
+  $script:State.GeoDistrict = ''
   if ($city) { $script:State.GeoCity = $city }
   $script:State.GeoAt = Get-Date
   if ($moved) {
@@ -1534,8 +1605,10 @@ function Start-WxTimers {
 # ======================= 渲染：小方块 =======================
 function Update-MiniWd {
   $wd = '周' + '日一二三四五六'[[int](Get-Date).DayOfWeek]
-  $gc = [string]$script:State.GeoCity
-  $MiniWd.Text = if ($gc) { "$wd · $gc" } else { $wd }
+  # 手动选了区只显示区名（用户拍板「周三 · 海珠」格式，去「区」字尾）；自动定位显示市名
+  $gd = [string]$script:State.GeoDistrict
+  $disp = if ($gd) { $gd -replace '区$', '' } else { [string]$script:State.GeoCity }
+  $MiniWd.Text = if ($disp) { "$wd · $disp" } else { $wd }
 }
 
 function RenderMini {
@@ -2111,6 +2184,13 @@ function Sync-GeoMenu {
   foreach ($k in @($script:TrayGeoItems.Keys)) {
     $script:TrayGeoItems[$k].Checked = ([bool]$script:State.GeoManual -and $script:State.GeoCity -eq $k)
   }
+  foreach ($k in @($script:TrayGeoDistrictItems.Keys)) {
+    $it = $script:TrayGeoDistrictItems[$k]
+    $t = $it.Tag
+    $it.Checked = ([bool]$script:State.GeoManual -and
+                   [string]$t.City -eq [string]$script:State.GeoCity -and
+                   [string]$t.Name -eq [string]$script:State.GeoDistrict)
+  }
 }
 
 function Setup-Tray {
@@ -2180,14 +2260,45 @@ function Setup-Tray {
   $null = $miGeo.DropDownItems.Add('-')
 
   $script:TrayGeoItems = @{}
+  $script:TrayGeoDistrictItems = @{}   # "城市|区名" -> 菜单项（Sync-GeoMenu 勾选用）
+  $script:GeoDistrictLoaded = @{}      # 城市 -> 区列表是否已填充（首次悬停才拉 DataV）
   foreach ($cn in @($script:Cities.Keys)) {
     $miC = New-Object System.Windows.Forms.ToolStripMenuItem($cn)
     $miC.CheckOnClick = $false
     $miC.Checked = ([bool]$script:State.GeoManual -and $script:State.GeoCity -eq $cn)
-    $miC.Add_Click({
+    # 占位子项：让它呈现「有下级」的样子；真正展开（DropDownOpening）时才拉区列表，
+    # 拉一次缓存本地（区划几乎不变），网络失败就只剩「（整个市）」一项 = 市级坐标
+    $ph = New-Object System.Windows.Forms.ToolStripMenuItem('…')
+    $ph.Enabled = $false
+    $null = $miC.DropDownItems.Add($ph)
+    $miC.Add_DropDownOpening({
       param($s, $e)
-      Set-GeoCity ([string]$s.Text)
-      Sync-GeoMenu
+      $city = [string]$s.Text
+      if (-not $script:CityAdcodes.ContainsKey($city)) { return }
+      if ($script:GeoDistrictLoaded.ContainsKey($city) -and $script:GeoDistrictLoaded[$city]) { return }
+      $script:GeoDistrictLoaded[$city] = $true
+      $ds = Get-Districts ([string]$script:CityAdcodes[$city])
+      $s.DropDownItems.Clear()
+      $miCity = New-Object System.Windows.Forms.ToolStripMenuItem('（整个市）')
+      $miCity.Tag = $city
+      $miCity.Add_Click({
+        param($s2, $e2)
+        Set-GeoCity ([string]$s2.Tag)
+        Sync-GeoMenu
+      })
+      $null = $s.DropDownItems.Add($miCity)
+      foreach ($d in $ds) {
+        $miD = New-Object System.Windows.Forms.ToolStripMenuItem([string]$d.Name)
+        $miD.Tag = @{ City = $city; Name = [string]$d.Name; Lat = [double]$d.Lat; Lon = [double]$d.Lon }
+        $miD.Add_Click({
+          param($s2, $e2)
+          $t = $s2.Tag
+          Set-GeoDistrict ([string]$t.City) ([string]$t.Name) ([double]$t.Lat) ([double]$t.Lon)
+          Sync-GeoMenu
+        })
+        $null = $s.DropDownItems.Add($miD)
+        $script:TrayGeoDistrictItems[$city + '|' + [string]$d.Name] = $miD
+      }
     })
     $null = $miGeo.DropDownItems.Add($miC)
     $script:TrayGeoItems[$cn] = $miC
