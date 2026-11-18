@@ -979,12 +979,24 @@ function Initialize-MiniArt {
   $SnowPath.Data = $sg
 }
 
+# 天气图标统一放大倍数（2026-11-18 用户拍板「整体放大 0.5 倍」= ×1.5）
+# 原因：云只有 7.5×4.7px、雨滴线 0.95px，阴天和雨天在小方块上几乎分不清。
+# 缩放锚在画布中心 (33,33)——也就是图标压线的那个点，放大后仍然跨在弧线上、不偏移。
+$script:IconScale = 1.5
 function Set-IconPos($canvas, [double]$ax, [double]$ay) {
-  $tt = $canvas.RenderTransform
-  if (-not ($tt -is [System.Windows.Media.TranslateTransform])) {
+  $tg = $canvas.RenderTransform
+  if (-not ($tg -is [System.Windows.Media.TransformGroup])) {
+    # 先按中心缩放，再平移到弧线上的目标点（TransformGroup 按顺序作用）
+    $sc = New-Object System.Windows.Media.ScaleTransform
+    $sc.ScaleX = $script:IconScale; $sc.ScaleY = $script:IconScale
+    $sc.CenterX = 33; $sc.CenterY = 33
     $tt = New-Object System.Windows.Media.TranslateTransform
-    $canvas.RenderTransform = $tt
+    $tg = New-Object System.Windows.Media.TransformGroup
+    [void]$tg.Children.Add($sc)
+    [void]$tg.Children.Add($tt)
+    $canvas.RenderTransform = $tg
   }
+  $tt = $tg.Children[1]
   $tt.X = $ax - 33
   $tt.Y = $ay - 33
 }
