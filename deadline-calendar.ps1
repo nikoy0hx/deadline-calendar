@@ -292,6 +292,25 @@ $xaml = @'
         <ScaleTransform x:Name="MiniScale" ScaleX="1" ScaleY="1"/>
       </Border.RenderTransform>
       <Grid>
+        <!-- 左侧小竖条：城市竖排 + 温度横排（2026-11-18 方案1 拍板）。放在 Grid 首位（最底层）：
+             收回时向右滑进方块玻璃底下、同时淡出（玻璃是半透明的，只靠遮挡会透出来）；
+             滑出时从方块底下抽出来、边抽边显现。没有天气数据时整个藏起来 -->
+        <Border x:Name="MiniStrip" Width="16" Height="66" CornerRadius="5" BorderThickness="1"
+                BorderBrush="#1DFFFFFF" Background="{StaticResource MiniGlass}"
+                HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-16,0,0,0"
+                IsHitTestVisible="False" Visibility="Collapsed">
+          <Border.RenderTransform>
+            <TranslateTransform x:Name="StripShift" X="0"/>
+          </Border.RenderTransform>
+          <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+            <TextBlock x:Name="StripCity" FontSize="7.5" Foreground="#66FFFFFF" TextAlignment="Center"
+                       LineHeight="10" LineStackingStrategy="BlockLineHeight"/>
+            <TextBlock x:Name="StripTemp" FontSize="7.5" Foreground="#9EFFFFFF" TextAlignment="Center"
+                       Margin="0,5,0,0"/>
+            <TextBlock x:Name="StripUnit" Text="°C" FontSize="5.5" Foreground="#54FFFFFF" TextAlignment="Center"
+                       Margin="0,2,0,0"/>
+          </StackPanel>
+        </Border>
         <Border CornerRadius="13" Background="{StaticResource MiniGloss}" IsHitTestVisible="False"/>
         <Canvas x:Name="DialLayer" Width="66" Height="66" IsHitTestVisible="False">
           <!-- 地平线虚线 -->
@@ -359,22 +378,6 @@ $xaml = @'
                    LineHeight="22" LineStackingStrategy="BlockLineHeight"/>
         <TextBlock x:Name="MiniWd" Text="周三" FontSize="9" Foreground="#66FFFFFF"
                    HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,33,0,0"/>
-        <!-- 左侧小竖条：城市竖排 + 温度横排（2026-11-18 方案1 拍板）。
-             Border 不裁剪子元素，条从方块左缘延展出去（和猫溢出顶边同一机制）；
-             没有天气数据时整个藏起来 -->
-        <Border x:Name="MiniStrip" Width="16" Height="66" CornerRadius="5" BorderThickness="1"
-                BorderBrush="#1DFFFFFF" Background="{StaticResource MiniGlass}"
-                HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-16,0,0,0"
-                IsHitTestVisible="False" Visibility="Collapsed">
-          <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-            <TextBlock x:Name="StripCity" FontSize="7.5" Foreground="#66FFFFFF" TextAlignment="Center"
-                       LineHeight="10" LineStackingStrategy="BlockLineHeight"/>
-            <TextBlock x:Name="StripTemp" FontSize="7.5" Foreground="#9EFFFFFF" TextAlignment="Center"
-                       Margin="0,5,0,0"/>
-            <TextBlock x:Name="StripUnit" Text="°C" FontSize="5.5" Foreground="#54FFFFFF" TextAlignment="Center"
-                       Margin="0,2,0,0"/>
-          </StackPanel>
-        </Border>
         <!-- 猫：趴在方块顶边上。Border 不裁剪圆角外的子元素，猫可以溢出到方块上方；
              y=21 是方块顶边（画布顶部向上偏移 21），腿和尾巴垂进方块前脸 -->
         <Canvas x:Name="CatLayer" Width="66" Height="44" HorizontalAlignment="Left" VerticalAlignment="Top"
@@ -458,6 +461,7 @@ $FootText    = $win.FindName('FootText')
 $MiniDate    = $win.FindName('MiniDate')
 $MiniWd      = $win.FindName('MiniWd')
 $MiniStrip   = $win.FindName('MiniStrip')
+$StripShift  = $win.FindName('StripShift')
 $StripCity   = $win.FindName('StripCity')
 $StripTemp   = $win.FindName('StripTemp')
 $StripUnit   = $win.FindName('StripUnit')
@@ -1921,6 +1925,12 @@ function Clear-Anims {
   $script:ContentScale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, $null)
   $script:ContentLayer.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $null)
   $MiniView.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $null)
+  $MiniStrip.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $null)
+  $StripShift.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, $null)
+}
+
+function New-StripAnim([double]$from, [double]$to, [double]$ms, [double]$delay) {
+  New-Anim $from $to $ms $delay
 }
 
 function Set-Collapsed([bool]$on) {
@@ -1955,6 +1965,9 @@ function Set-Collapsed([bool]$on) {
 
     $mini = New-Anim 0 1 ($t * 0.26) ($t * 0.74)
     $MiniView.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $mini)
+    # 竖条跟手：随小方块浮现从玻璃底下滑出（边抽边显现）
+    $StripShift.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, (New-StripAnim 16 0 ($t * 0.30) ($t * 0.68)))
+    $MiniStrip.BeginAnimation([System.Windows.UIElement]::OpacityProperty, (New-Anim 0 1 ($t * 0.26) ($t * 0.70)))
   } else {
     # 展开：窗口尺寸始终是展开尺寸（不再 resize，避免 DWM 旧表面错位闪帧），
     # 底板从小方块处（右下角锚点）长出来，内容后段渐显。
@@ -1984,6 +1997,9 @@ function Set-Collapsed([bool]$on) {
     # 底板"从小方块后面长出来"，小方块不会长时间不透明地留在原地
     $mini = New-Anim 1 0 ($t * 0.38) ($t * 0.30)
     $MiniView.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $mini)
+    # 竖条跟手：展开一开始就缩进玻璃底下（边滑边消隐）
+    $StripShift.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, (New-StripAnim 0 16 ($t * 0.30) 0))
+    $MiniStrip.BeginAnimation([System.Windows.UIElement]::OpacityProperty, (New-Anim 1 0 ($t * 0.30) 0))
   }
 
   # 兜底收尾：万一动画 Completed 没触发（时钟异常等），定时器强制收尾，避免小方块残留
@@ -2015,6 +2031,8 @@ function Finish-Anim {
     $script:ContentScale.ScaleX = 1
     $script:ContentScale.ScaleY = 1
     $MiniView.Opacity = 1
+    $StripShift.X = 0
+    $MiniStrip.Opacity = 1
     Clear-Anims
 
     # 窗口尺寸不再缩放（恒为展开尺寸），只切视图；
@@ -2040,6 +2058,8 @@ function Finish-Anim {
     $script:ContentScale.ScaleX = 1
     $script:ContentScale.ScaleY = 1
     $MiniView.Opacity = 0
+    $StripShift.X = 16
+    $MiniStrip.Opacity = 1
     Clear-Anims
 
     $MiniView.Visibility = 'Collapsed'
