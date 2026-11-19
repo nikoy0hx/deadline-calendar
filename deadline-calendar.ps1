@@ -370,7 +370,9 @@ $xaml = @'
             <TextBlock x:Name="StripCity" FontSize="7.5" Foreground="#66FFFFFF" TextAlignment="Center"
                        LineHeight="10" LineStackingStrategy="BlockLineHeight"/>
             <TextBlock x:Name="StripTemp" FontSize="7.5" Foreground="#9EFFFFFF" TextAlignment="Center"
-                       Margin="0,6,0,0"/>
+                       Margin="0,5,0,0"/>
+            <TextBlock x:Name="StripUnit" Text="°C" FontSize="5.5" Foreground="#54FFFFFF" TextAlignment="Center"
+                       Margin="0,2,0,0"/>
           </StackPanel>
         </Border>
         <!-- 猫：趴在方块顶边上。Border 不裁剪圆角外的子元素，猫可以溢出到方块上方；
@@ -458,6 +460,7 @@ $MiniWd      = $win.FindName('MiniWd')
 $MiniStrip   = $win.FindName('MiniStrip')
 $StripCity   = $win.FindName('StripCity')
 $StripTemp   = $win.FindName('StripTemp')
+$StripUnit   = $win.FindName('StripUnit')
 $CatLayer    = $win.FindName('CatLayer')
 $CatTailRot  = $win.FindName('CatTailRot')
 $TipLayer    = $win.FindName('TipLayer')
@@ -1624,7 +1627,8 @@ function Start-WxTimers {
 
 # ======================= 渲染：小方块 =======================
 # 方块里只留星期；城市+温度挪到左侧小竖条（2026-11-18 用户拍板方案1）：
-# 城市逐字竖排（海/珠），温度横排在下（21°，稍亮的白）。
+# 城市逐字竖排（海/珠）→ 温度数字（7.5px 亮白）→ °C 单位（5.5px 暗白）三段居中。
+# °C 单独一行（2026-11-19 用户拍板）：° 不再横向挤数字，数字完美居中。
 # 竖条只在有城市或温度时显示；城市字数不固定（乌鲁木齐=4字），StackPanel 居中能自动适配。
 function Update-MiniWd {
   $MiniWd.Text = '周' + '日一二三四五六'[[int](Get-Date).DayOfWeek]
@@ -1639,9 +1643,11 @@ function Update-MiniWd {
   if ($hasCity) { $StripCity.Text = ($disp.ToCharArray() -join "`n") } else { $StripCity.Text = '' }
   if ($hasTemp) {
     $inv = [System.Globalization.CultureInfo]::InvariantCulture
-    $StripTemp.Text = [Math]::Round([double]$script:Wx.Temp).ToString('0', $inv) + '°'
+    $StripTemp.Text = [Math]::Round([double]$script:Wx.Temp).ToString('0', $inv)
+    $StripUnit.Text = [string]([char]0x00B0) + 'C'
   } else {
     $StripTemp.Text = ''
+    $StripUnit.Text = ''
   }
 }
 
