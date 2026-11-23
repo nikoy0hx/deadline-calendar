@@ -41,7 +41,22 @@ function Br([string]$hex) {
   return [System.Windows.Media.BrushConverter]::new().ConvertFromString($hex)
 }
 function Log([string]$msg) {
+  try {
+    # 日志轮转：常驻进程防止 run.log 无限增长，超 256KB 就截断只留后半
+    $fi = New-Object System.IO.FileInfo($LogFile)
+    if ($fi.Exists -and $fi.Length -gt 256KB) {
+      $raw = [System.IO.File]::ReadAllText($LogFile)
+      [System.IO.File]::WriteAllText($LogFile, $raw.Substring([int]($raw.Length / 2)), (New-Object System.Text.UTF8Encoding $false))
+    }
+  } catch {}
   try { "$(Get-Date -Format 'HH:mm:ss') $msg" | Add-Content -Path $LogFile -Encoding UTF8 } catch {}
+}
+
+# 写前备份：数据文件写坏（断电/被拦截）还能从 .bak 救回
+function Backup-File([string]$path) {
+  try {
+    if (Test-Path $path) { Copy-Item -LiteralPath $path -Destination "$path.bak" -Force }
+  } catch {}
 }
 
 # ======================= 单实例 =======================
@@ -53,18 +68,20 @@ if (-not $Test -and -not $AnimTest -and -not $CollapseTest -and -not $MiniTest -
 # ======================= 数据 =======================
 $script:Data = @{}
 function LoadData {
-  if (Test-Path $DataFile) {
+  # 主文件优先；解析失败（多半是写一半损坏）时回落到 .bak 备份
+  foreach ($pf in @($DataFile, "$DataFile.bak")) {
+    if (-not (Test-Path $pf)) { continue }
     try {
-      $raw = Get-Content -Path $DataFile -Raw -Encoding UTF8
-      if ($raw -and $raw.Trim()) {
-        $obj = $raw | ConvertFrom-Json
-        foreach ($p in $obj.PSObject.Properties) {
-          $arr = @()
-          foreach ($v in @($p.Value)) { if ($null -ne $v -and "$v" -ne '') { $arr += [string]$v } }
-          if ($arr.Count -gt 0) { $script:Data[$p.Name] = $arr }
-        }
+      $raw = Get-Content -Path $pf -Raw -Encoding UTF8
+      if (-not ($raw -and $raw.Trim())) { break }
+      $obj = $raw | ConvertFrom-Json
+      foreach ($p in $obj.PSObject.Properties) {
+        $arr = @()
+        foreach ($v in @($p.Value)) { if ($null -ne $v -and "$v" -ne '') { $arr += [string]$v } }
+        if ($arr.Count -gt 0) { $script:Data[$p.Name] = $arr }
       }
-    } catch { Log "LoadData failed: $_" }
+      break
+    } catch { Log "LoadData failed ($pf), fallback: $_" }
   }
 }
 function SaveData {
@@ -74,6 +91,7 @@ function SaveData {
       if ($script:Data[$k] -and @($script:Data[$k]).Count -gt 0) { $o[$k] = @($script:Data[$k]) }
     }
     $json = if ($o.Count -eq 0) { '{}' } else { $o | ConvertTo-Json -Depth 5 }
+    Backup-File $DataFile
     [System.IO.File]::WriteAllText($DataFile, $json, (New-Object System.Text.UTF8Encoding $false))
   } catch { Log "SaveData failed: $_" }
 }
@@ -84,29 +102,37 @@ function SaveData {
 $script:State = @{ Left = $null; Top = $null; Collapsed = $true; SunFirst = $false
                    GeoLat = $null; GeoLon = $null; GeoCity = ''; GeoDistrict = ''; GeoIp = ''; GeoAt = [datetime]::MinValue
                    GeoManual = $false; WxHost = '' }
+function LoadStateFrom([string]$pf) {
+  # 返回 $true=解析成功；失败让 LoadState 回落下一个文件
+  try {
+    $raw = Get-Content -Path $pf -Raw -Encoding UTF8
+    if (-not ($raw -and $raw.Trim())) { return $true }
+    $o = $raw | ConvertFrom-Json
+    if ($null -ne $o.Left) { $script:State.Left = [double]$o.Left }
+    if ($null -ne $o.Top)  { $script:State.Top  = [double]$o.Top }
+    if ($null -ne $o.Collapsed) { $script:State.Collapsed = [bool]$o.Collapsed }
+    if ($null -ne $o.SunFirst) { $script:State.SunFirst = [bool]$o.SunFirst }
+    if ($null -ne $o.GeoLat) { $script:State.GeoLat = [double]$o.GeoLat }
+    if ($null -ne $o.GeoLon) { $script:State.GeoLon = [double]$o.GeoLon }
+    if ($null -ne $o.GeoCity) { $script:State.GeoCity = [string]$o.GeoCity }
+    if ($null -ne $o.GeoDistrict) { $script:State.GeoDistrict = [string]$o.GeoDistrict }
+    if ($null -ne $o.GeoIp) { $script:State.GeoIp = [string]$o.GeoIp }
+    if ($null -ne $o.GeoManual) { $script:State.GeoManual = [bool]$o.GeoManual }
+    if ($null -ne $o.WxHost) { $script:State.WxHost = [string]$o.WxHost }
+    if ($null -ne $o.GeoAt) {
+      $gAt = [datetime]::MinValue
+      if ([datetime]::TryParse([string]$o.GeoAt, [ref]$gAt)) { $script:State.GeoAt = $gAt }
+    }
+    return $true
+  } catch {
+    Log "LoadState failed ($pf), fallback: $_"
+    return $false
+  }
+}
 function LoadState {
-  if (Test-Path $StateFile) {
-    try {
-      $raw = Get-Content -Path $StateFile -Raw -Encoding UTF8
-      if ($raw -and $raw.Trim()) {
-        $o = $raw | ConvertFrom-Json
-        if ($null -ne $o.Left) { $script:State.Left = [double]$o.Left }
-        if ($null -ne $o.Top)  { $script:State.Top  = [double]$o.Top }
-        if ($null -ne $o.Collapsed) { $script:State.Collapsed = [bool]$o.Collapsed }
-        if ($null -ne $o.SunFirst) { $script:State.SunFirst = [bool]$o.SunFirst }
-        if ($null -ne $o.GeoLat) { $script:State.GeoLat = [double]$o.GeoLat }
-        if ($null -ne $o.GeoLon) { $script:State.GeoLon = [double]$o.GeoLon }
-        if ($null -ne $o.GeoCity) { $script:State.GeoCity = [string]$o.GeoCity }
-        if ($null -ne $o.GeoDistrict) { $script:State.GeoDistrict = [string]$o.GeoDistrict }
-        if ($null -ne $o.GeoIp) { $script:State.GeoIp = [string]$o.GeoIp }
-        if ($null -ne $o.GeoManual) { $script:State.GeoManual = [bool]$o.GeoManual }
-        if ($null -ne $o.WxHost) { $script:State.WxHost = [string]$o.WxHost }
-        if ($null -ne $o.GeoAt) {
-          $gAt = [datetime]::MinValue
-          if ([datetime]::TryParse([string]$o.GeoAt, [ref]$gAt)) { $script:State.GeoAt = $gAt }
-        }
-      }
-    } catch {}
+  # 主文件优先；损坏时回落到 .bak 备份
+  foreach ($pf in @($StateFile, "$StateFile.bak")) {
+    if (Test-Path $pf) { if (LoadStateFrom $pf) { break } }
   }
 }
 function SaveState {
@@ -118,6 +144,7 @@ function SaveState {
             GeoIp = [string]$script:State.GeoIp
             GeoAt = $script:State.GeoAt.ToString('o'); GeoManual = [bool]$script:State.GeoManual
             WxHost = [string]$script:State.WxHost }
+    Backup-File $StateFile
     [System.IO.File]::WriteAllText($StateFile, ($o | ConvertTo-Json), (New-Object System.Text.UTF8Encoding $false))
   } catch {}
 }
@@ -1644,6 +1671,12 @@ function Update-MiniWd {
     $StripTemp.Text = ''
     $StripUnit.Text = ''
   }
+  # 天气旧数据提示（2026-11-23 用户拍板 30%）：数据超 2 小时没刷新成功（接口被掐/断网等），
+  # 温度和 °C 整体淡化到 30% —— 数字还在但一眼能看出是旧的；数据一恢复就变回亮白。
+  # 城市名不受影响（来自定位缓存，不是天气数据）。
+  $stale = $script:Wx.HasData -and $script:Wx.FetchAt -lt (Get-Date).AddHours(-2)
+  $StripTemp.Opacity = if ($stale) { 0.30 } else { 1.0 }
+  $StripUnit.Opacity = if ($stale) { 0.30 } else { 1.0 }
 }
 
 function RenderMini {
