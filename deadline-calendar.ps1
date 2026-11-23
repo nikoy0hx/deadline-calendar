@@ -1395,10 +1395,10 @@ function Update-WxAnim {
       $SnowRotate.BeginAnimation([System.Windows.Media.RotateTransform]::AngleProperty, $a)
     }
     'cloud' {
-      Start-CloudFloat
+      # 云的起伏浮游已去掉（2026-11-23 用户拍板）：云静止在弧线上
     }
     'rain' {
-      Start-CloudFloat
+      # 云的起伏浮游已去掉（2026-11-23 用户拍板）；雨天只保留雨滴下落
       $idx = 0
       foreach ($pair in @(@($CloudDrop1, $DropShift1), @($CloudDrop2, $DropShift2), @($CloudDrop3, $DropShift3))) {
         Start-DropAnim $pair[0] $pair[1] ([double]($idx * 550))
@@ -1440,18 +1440,9 @@ function Update-CatAnim {
   $CatTailRot.BeginAnimation([System.Windows.Media.RotateTransform]::AngleProperty, $tk)
 }
 
-# 云轻轻浮游：7.5s 一个来回，幅度 0.45
-function Start-CloudFloat {
-  $kf = New-Object System.Windows.Media.Animation.DoubleAnimationUsingKeyFrames
-  $kf.Duration = [System.Windows.Duration]::new([TimeSpan]::FromMilliseconds(7500))
-  $kf.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
-  $ease = New-Object System.Windows.Media.Animation.SineEase
-  $ease.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseInOut
-  $kf.KeyFrames.Add([System.Windows.Media.Animation.LinearDoubleKeyFrame]::new(0.0, [TimeSpan]::FromMilliseconds(0)))
-  $kf.KeyFrames.Add([System.Windows.Media.Animation.EasingDoubleKeyFrame]::new(-0.45, [TimeSpan]::FromMilliseconds(3750), $ease))
-  $kf.KeyFrames.Add([System.Windows.Media.Animation.EasingDoubleKeyFrame]::new(0.0, [TimeSpan]::FromMilliseconds(7500), $ease))
-  $CloudShift.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $kf)
-}
+# 云的起伏浮游已移除（2026-11-23 用户拍板）：原为 7.5s 一个来回、设定幅度 0.45 的浮游。
+# 移除原因：像素对齐把它切成「冻结→跳一格」的跳步，加上每分钟 Apply-MiniArt 重启动画
+# 造成「往下闪」，观感弊大于利。云现在静止在弧线上；Start-CloudFloat 函数一并删除。
 
 function Start-DropAnim($path, $shift, [double]$delayMs) {
   $ya = New-Object System.Windows.Media.Animation.DoubleAnimation
