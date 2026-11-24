@@ -1044,10 +1044,19 @@ function RenderFoot {
     return
   }
   $future = @($days | Where-Object { [datetime]::new($y, $m, $_) -ge $today })
+  # 剩余任务数：与悬停气泡同口径——本月今天及以后未勾完成的条目（翻看过去月份时从当月 1 号起算）
+  $remain = 0
+  $fromDay = if ([datetime]::new($y, $m, 1) -lt $today) { $today.Day } else { 1 }
+  for ($dd = $fromDay; $dd -le $dim; $dd++) {
+    $k = ([datetime]::new($y, $m, $dd)).ToString('yyyy-MM-dd')
+    if ($script:Data.ContainsKey($k)) {
+      foreach ($it in @($script:Data[$k])) { if (-not (Get-ItemDone $it)) { $remain++ } }
+    }
+  }
   if ($future.Count -gt 0) {
-    $FootText.Text = "本月 $($days.Count) 个截稿日   ·   最近 $m月$($future[0])日"
+    $FootText.Text = "本月有 $($days.Count) 个截稿日   ·   剩余 $remain 个任务   ·   最近 ${m}月$($future[0])日"
   } else {
-    $FootText.Text = "本月 $($days.Count) 个截稿日   ·   本月已全部到期"
+    $FootText.Text = "本月有 $($days.Count) 个截稿日   ·   剩余 $remain 个任务   ·   本月已全部到期"
   }
 }
 
@@ -2369,7 +2378,7 @@ function Sync-GeoMenu {
 # ======================= 云端更新 =======================
 # 2026-11-24 用户拍板：开机检测一次 + 托盘菜单手动检查；发现新版弹托盘气泡，点气泡立即更新重启。
 # 只检测不轮询；data.json/state.json 不在更新范围；下载先语法校验，不过关不动旧版。
-$AppVersion = 'v3.1.0'
+$AppVersion = 'v3.1.1'
 $UpdateBase = 'https://gitee.com/Aa76114090/deadline-calendar/raw/master'
 $VersionUrl = "$UpdateBase/version.txt"
 $script:PendingUpdateVer = $null
