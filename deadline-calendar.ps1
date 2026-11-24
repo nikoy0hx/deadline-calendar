@@ -67,6 +67,28 @@ if (-not $Test -and -not $AnimTest -and -not $CollapseTest -and -not $MiniTest -
 
 # ======================= 数据 =======================
 $script:Data = @{}
+# 条目归一化：把任意形态的条目统一转成 @{t=文字; done=是否完成}
+# 兼容三种形态：纯字符串（旧格式）、{t,done} 对象（现行格式）、
+# 以及历史污染产物 '@{done=True; t=xxx}' 字符串 / t 里嵌着这种串的对象
+# （2026-11-24 事故：旧版 LoadData 把对象 [string] 化导致乱码写盘，这里加载时自动解包自愈）
+function Convert-Item($v) {
+  $t = $null; $done = $false
+  if ($v -is [string]) {
+    if ($v -match '^@\{done=(True|False); t=(.*)\}$') { $done = ($Matches[1] -eq 'True'); $t = $Matches[2] }
+    else { $t = $v }
+  } else {
+    try {
+      $t = [string]$v.t
+      $done = [bool]$v.done
+      if ($t -match '^@\{done=(True|False); t=(.*)\}$') { $t = $Matches[2] }   # 解包历史污染
+    } catch { return $null }
+  }
+  if ($null -eq $t) { return $null }
+  $t = $t.Trim()
+  if (-not $t) { return $null }
+  return @{ t = $t; done = [bool]$done }
+}
+
 function LoadData {
   # 主文件优先；解析失败（多半是写一半损坏）时回落到 .bak 备份
   foreach ($pf in @($DataFile, "$DataFile.bak")) {
@@ -77,7 +99,10 @@ function LoadData {
       $obj = $raw | ConvertFrom-Json
       foreach ($p in $obj.PSObject.Properties) {
         $arr = @()
-        foreach ($v in @($p.Value)) { if ($null -ne $v -and "$v" -ne '') { $arr += [string]$v } }
+        foreach ($v in @($p.Value)) {
+          $it = Convert-Item $v
+          if ($it) { $arr += $it }
+        }
         if ($arr.Count -gt 0) { $script:Data[$p.Name] = $arr }
       }
       break
