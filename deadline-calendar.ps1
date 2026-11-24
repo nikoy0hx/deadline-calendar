@@ -293,7 +293,7 @@ $xaml = @'
             <Border Grid.Row="0" BorderBrush="#12FFFFFF" BorderThickness="0,1,0,0" Padding="0,9,0,0" Margin="2,0">
               <TextBlock x:Name="DetailHead" Text="点任意一天，写下截稿的事" FontSize="11" Foreground="#6BFFFFFF" Margin="3,0,0,0"/>
             </Border>
-            <ScrollViewer Grid.Row="1" x:Name="ItemsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,7,0,7">
+            <ScrollViewer Grid.Row="1" x:Name="ItemsScroll" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Margin="0,7,0,7">
               <StackPanel x:Name="ItemsPanel"/>
             </ScrollViewer>
             <Border x:Name="AddWrap" Grid.Row="2" Style="{StaticResource InputBox}" Visibility="Collapsed">
@@ -725,8 +725,23 @@ function RenderCalendar {
 }
 
 # ======================= 渲染：条目行 =======================
+# 条目统一取值：兼容旧版纯字符串和新版 {t, done} 对象（2026-11-24 勾选完成功能）
+function Get-ItemText($item) {
+  if ($null -eq $item) { return '' }
+  if ($item -is [string]) { return [string]$item }
+  return [string]$item.t
+}
+function Get-ItemDone($item) {
+  if ($null -eq $item -or $item -is [string]) { return $false }
+  return [bool]$item.done
+}
+function New-ItemObj([string]$t, [bool]$done) { return @{ t = $t; done = $done } }
+
 function New-ItemRow {
-  param([string]$dateKey, [int]$index, [string]$text)
+  param([string]$dateKey, [int]$index, $item)
+
+  $text = Get-ItemText $item
+  $done = Get-ItemDone $item
 
   $row = New-Object System.Windows.Controls.Border
   $row.CornerRadius = [System.Windows.CornerRadius]::new(9)
@@ -741,13 +756,26 @@ function New-ItemRow {
   $c3 = New-Object System.Windows.Controls.ColumnDefinition; $c3.Width = [System.Windows.GridLength]::new(0, 'Auto')
   $g.ColumnDefinitions.Add($c1); $g.ColumnDefinitions.Add($c2); $g.ColumnDefinitions.Add($c3)
 
-  $dot = New-Object System.Windows.Shapes.Ellipse
-  $dot.Width = 5; $dot.Height = 5
-  $dot.Fill = Br '#F2A14B'
-  $dot.VerticalAlignment = 'Center'
-  $dot.Margin = [System.Windows.Thickness]::new(0,0,8,0)
-  [System.Windows.Controls.Grid]::SetColumn($dot, 0) | Out-Null
-  $g.Children.Add($dot) | Out-Null
+  # 勾选框（2026-11-24 用户需求：任务前可勾完成）：替代原装饰橙点
+  # 未完成=空心圆角方框白30%描边；已完成=实心灰块（不打勾，用户拍板）
+  $cb = New-Object System.Windows.Controls.Border
+  $cb.Width = 9; $cb.Height = 9
+  $cb.CornerRadius = [System.Windows.CornerRadius]::new(3)
+  $cb.BorderThickness = [System.Windows.Thickness]::new(1)
+  $cb.VerticalAlignment = 'Center'
+  $cb.Margin = [System.Windows.Thickness]::new(1,0,8,0)
+  $cb.Cursor = [System.Windows.Input.Cursors]::Hand
+  [System.Windows.Controls.Grid]::SetColumn($cb, 0) | Out-Null
+
+  if ($done) {
+    # 完成态（2026-11-24 用户拍板）：实心灰框，不打勾；文字样式在 $tb 创建后统一设置
+    $cb.Background = Br '#66FFFFFF'
+    $cb.BorderBrush = Br '#66FFFFFF'
+  } else {
+    $cb.Background = [System.Windows.Media.Brushes]::Transparent
+    $cb.BorderBrush = Br '#4DFFFFFF'
+  }
+  $g.Children.Add($cb) | Out-Null
 
   $tb = New-Object System.Windows.Controls.TextBlock
   $tb.Text = $text
@@ -759,6 +787,12 @@ function New-ItemRow {
   $tb.ToolTip = '点一下改字，拖到别的日期可改期'
   [System.Windows.Controls.Grid]::SetColumn($tb, 1) | Out-Null
   $g.Children.Add($tb) | Out-Null
+
+  # 完成态文字样式（勾选框在前面已建，这里补文字部分）：删除线 + 透明度降 50%
+  if ($done) {
+    $tb.TextDecorations = [System.Windows.TextDecorations]::Strikethrough
+    $tb.Opacity = 0.5
+  }
 
   $x = New-Object System.Windows.Controls.TextBlock
   $x.Text = '×'
@@ -806,6 +840,21 @@ function New-ItemRow {
   $meta = @{ key = $dateKey; idx = $index; grid = $g }
   $tb.Tag = $meta
   $x.Tag  = $meta
+  $cb.Tag = $meta
+
+  # 勾选/取消完成：点框切换，不影响点字编辑（Handled 挡住）和拖拽改期
+  $cb.Add_MouseLeftButtonDown({
+    param($s, $e)
+    $e.Handled = $true
+    $m = $s.Tag
+    if (-not $script:Data.ContainsKey($m.key)) { return }
+    $list = @($script:Data[$m.key])
+    if ($m.idx -ge $list.Count) { return }
+    $list[$m.idx] = New-ItemObj (Get-ItemText $list[$m.idx]) (-not (Get-ItemDone $list[$m.idx]))
+    $script:Data[$m.key] = $list
+    SaveData
+    RenderAll
+  })
 
   # 点字改内容：松手且未移动才进编辑。原来按下即编辑，拖拽时编辑框会被意外打开，
   # 拖完失焦提交又把任务写回原日期（= 任务拖不走的根因之一）
@@ -885,7 +934,8 @@ function Start-Edit {
     if ($ok) {
       if ($v) {
         $list = @($script:Data[$k])
-        $list[$i] = $v
+        # 改字保留完成态（条目已对象化）
+        $list[$i] = New-ItemObj $v (Get-ItemDone $list[$i])
         $script:Data[$k] = $list
       } else {
         $list = @($script:Data[$k])
@@ -934,8 +984,13 @@ function RenderDetail {
     $empty.Margin = [System.Windows.Thickness]::new(3,2,0,0)
     $ItemsPanel.Children.Add($empty) | Out-Null
   } else {
-    for ($i = 0; $i -lt $list.Count; $i++) {
-      $ItemsPanel.Children.Add((New-ItemRow -dateKey $script:Sel -index $i -text $list[$i])) | Out-Null
+    # 完成的沉底（2026-11-24 用户拍板）：未完成按原顺序在前，完成按原顺序在后；
+    # 行仍携带列表里的真实 index，编辑/删除/拖拽/勾选都按原索引定位
+    $order = @()
+    for ($i = 0; $i -lt $list.Count; $i++) { if (-not (Get-ItemDone $list[$i])) { $order += $i } }
+    for ($i = 0; $i -lt $list.Count; $i++) { if ((Get-ItemDone $list[$i]))     { $order += $i } }
+    foreach ($i in $order) {
+      $ItemsPanel.Children.Add((New-ItemRow -dateKey $script:Sel -index $i -item $list[$i])) | Out-Null
     }
   }
 }
@@ -2193,8 +2248,8 @@ $AddBox.Add_KeyDown({
   if ($e.Key -eq 'Enter') {
     $t = $s.Text.Trim()
     if ($t -and $script:Sel) {
-      if ($script:Data.ContainsKey($script:Sel)) { $script:Data[$script:Sel] = @($script:Data[$script:Sel]) + @($t) }
-      else { $script:Data[$script:Sel] = @($t) }
+      if ($script:Data.ContainsKey($script:Sel)) { $script:Data[$script:Sel] = @($script:Data[$script:Sel]) + @(New-ItemObj $t $false) }
+      else { $script:Data[$script:Sel] = @(New-ItemObj $t $false) }
       SaveData
       $s.Text = ''
       RenderAll
