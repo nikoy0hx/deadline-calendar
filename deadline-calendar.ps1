@@ -22,6 +22,7 @@ public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int 
 
 # ======================= 路径与常量 =======================
 $AppDir   = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ScriptFile = $MyInvocation.MyCommand.Path   # 脚本自身（云端更新的替换目标）
 $DataFile = Join-Path $AppDir 'data.json'
 $StateFile= Join-Path $AppDir 'state.json'
 $LogFile  = Join-Path $AppDir 'run.log'
@@ -2365,6 +2366,138 @@ function Sync-GeoMenu {
   }
 }
 
+# ======================= 云端更新 =======================
+# 2026-11-24 用户拍板：开机检测一次 + 托盘菜单手动检查；发现新版弹托盘气泡，点气泡立即更新重启。
+# 只检测不轮询；data.json/state.json 不在更新范围；下载先语法校验，不过关不动旧版。
+$AppVersion = 'v3.1.0'
+$UpdateBase = 'https://gitee.com/Aa76114090/deadline-calendar/raw/master'
+$VersionUrl = "$UpdateBase/version.txt"
+$script:PendingUpdateVer = $null
+
+function Test-NewerVersion([string]$remote, [string]$local) {
+  try { return ([version]($remote.Trim().TrimStart('vV'))) -gt ([version]($local.Trim().TrimStart('vV'))) }
+  catch { return ($remote.Trim() -ne $local.Trim()) }
+}
+
+function Show-UpdBalloon([string]$title, [string]$text) {
+  try {
+    $script:Tray.BalloonTipTitle = $title
+    $script:Tray.BalloonTipText = $text
+    $script:Tray.ShowBalloonTip(8000)
+  } catch { Log "balloon failed: $_" }
+}
+
+# 替换本地脚本（下载完成后的落地步骤，独立成函数便于校验失败时不碰旧版）
+function Install-Update([string]$tmp, [string]$ver) {
+  $errs = $null
+  $null = [System.Management.Automation.Language.Parser]::ParseFile($tmp, [ref]$null, [ref]$errs)
+  if ($errs -and $errs.Count -gt 0) {
+    Log "update aborted: downloaded file has $($errs.Count) syntax errors"
+    return $false
+  }
+  Copy-Item $ScriptFile "$ScriptFile.old" -Force
+  Move-Item $tmp $ScriptFile -Force
+  Log "updated to $ver"
+  return $true
+}
+
+function Restart-App {
+  try { $script:Tray.Visible = $false } catch {}
+  Start-Process -FilePath 'wscript.exe' -ArgumentList "//nologo `"$LauncherVbs`""
+  [System.Windows.Application]::Current.Shutdown()
+}
+
+# 下载新版本（异步 + 15 秒看门狗，UI 不卡）
+function Invoke-Update([string]$ver) {
+  try {
+    $tmp = Join-Path $AppDir 'deadline-calendar.update.tmp'
+    if (Test-Path $tmp) { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
+    $script:UpdVer = $ver
+    $script:UpdBusy = $true
+    $wc = New-Object System.Net.WebClient
+    $script:UpdWc = $wc
+    $wc.add_DownloadFileCompleted({
+      param($s, $e)
+      try {
+        $script:UpdBusy = $false
+        try { $script:UpdWatch.Stop() } catch {}
+        $tmp = Join-Path $AppDir 'deadline-calendar.update.tmp'
+        if ($e.Error) {
+          Log "update download failed: $($e.Error.Message)"
+          if (Test-Path $tmp) { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
+          Show-UpdBalloon '更新失败' '下载不完整，已保留当前版本，可稍后从托盘菜单重试。'
+          return
+        }
+        if (Install-Update $tmp ([string]$script:UpdVer)) {
+          Show-UpdBalloon "已更新到 $($script:UpdVer)" '挂件正在重启...'
+          Restart-App
+        } else {
+          if (Test-Path $tmp) { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
+          Show-UpdBalloon '更新失败' '新版本文件校验未通过，已保留当前版本。'
+        }
+      } catch { Log "update install error: $_" }
+    })
+    # 看门狗：15 秒没下完就取消（WebClient 默认 100 秒，等不起）
+    $wd = New-Object System.Windows.Threading.DispatcherTimer
+    $wd.Interval = [TimeSpan]::FromSeconds(15)
+    $script:UpdWatch = $wd
+    $wd.Add_Tick({
+      param($s, $e)
+      $s.Stop()
+      if ($script:UpdBusy) { try { $script:UpdWc.CancelAsync() } catch {} }
+    })
+    $wd.Start()
+    $wc.DownloadFileAsync([System.Uri]::new("$UpdateBase/deadline-calendar.ps1"), $tmp)
+  } catch {
+    Log "update failed: $_"
+    Show-UpdBalloon '更新失败' ([string]$_.Exception.Message)
+  }
+}
+
+# 检查版本（异步 + 8 秒看门狗）。$notifyNoUpdate=手动检查时给出「已是最新/失败」反馈；开机静默检测只在新版时弹泡
+function Start-UpdateCheck([bool]$notifyNoUpdate) {
+  try {
+    $sp = [System.Net.SecurityProtocolType]::Tls12
+    if ([Enum]::GetNames([System.Net.SecurityProtocolType]) -contains 'Tls13') { $sp = $sp -bor [System.Net.SecurityProtocolType]::Tls13 }
+    [System.Net.ServicePointManager]::SecurityProtocol = $sp
+  } catch {}
+  $script:UpdChkNotify = $notifyNoUpdate
+  $script:UpdChkBusy = $true
+  $wc = New-Object System.Net.WebClient
+  $script:UpdChkWc = $wc
+  $wc.Encoding = [System.Text.Encoding]::UTF8
+  $wc.add_DownloadStringCompleted({
+    param($s, $e)
+    try {
+      $script:UpdChkBusy = $false
+      try { $script:UpdChkWatch.Stop() } catch {}
+      if ($e.Error) {
+        Log "update check failed: $($e.Error.Message)"
+        if ($script:UpdChkNotify) { Show-UpdBalloon '检查更新失败' '网络不可用或 Gitee 无法访问。' }
+        return
+      }
+      $rv = ([string]$e.Result).Trim()
+      if (-not $rv) { return }
+      if (Test-NewerVersion $rv $AppVersion) {
+        $script:PendingUpdateVer = $rv
+        Show-UpdBalloon "发现新版本 $rv" "当前 $AppVersion，点击此气泡立即更新并重启挂件。"
+      } elseif ($script:UpdChkNotify) {
+        Show-UpdBalloon '已是最新版本' "当前 $AppVersion"
+      }
+    } catch { Log "update check handler error: $_" }
+  })
+  $wd = New-Object System.Windows.Threading.DispatcherTimer
+  $wd.Interval = [TimeSpan]::FromSeconds(8)
+  $script:UpdChkWatch = $wd
+  $wd.Add_Tick({
+    param($s, $e)
+    $s.Stop()
+    if ($script:UpdChkBusy) { try { $script:UpdChkWc.CancelAsync() } catch {} }
+  })
+  $wd.Start()
+  $wc.DownloadStringAsync([System.Uri]::new($VersionUrl))
+}
+
 function Setup-Tray {
   $ni = New-Object System.Windows.Forms.NotifyIcon
   $ni.Icon = New-TrayIcon
@@ -2479,6 +2612,19 @@ function Setup-Tray {
   $script:TrayMiGeo = $miGeo
 
   $null = $menu.Items.Add('-')
+
+  # 云端更新（2026-11-24 用户拍板）：手动检查 + 气泡点击即更新
+  $miUpdate = $menu.Items.Add("检查更新（当前 $AppVersion）")
+  $miUpdate.Add_Click({ Start-UpdateCheck $true })
+  $script:TrayMiUpdate = $miUpdate
+
+  $ni.Add_BalloonTipClicked({
+    if ($script:PendingUpdateVer) {
+      $v = [string]$script:PendingUpdateVer
+      $script:PendingUpdateVer = $null
+      Invoke-Update $v
+    }
+  })
 
   $miRestart = $menu.Items.Add('重启')
   $miRestart.Add_Click({
@@ -2816,6 +2962,16 @@ $win.Show()
 # 小方块美术是静态元素，Show 之后才能拿到真实的 Visibility，再刷一次并启动天气计时器
 Apply-MiniArt
 Start-WxTimers
+
+# 云端更新：开机 25 秒后静默检查一次（2026-11-24 用户拍板：不轮询；有新版才弹气泡，点气泡即更新）
+$script:UpdBootTimer = New-Object System.Windows.Threading.DispatcherTimer
+$script:UpdBootTimer.Interval = [TimeSpan]::FromSeconds(25)
+$script:UpdBootTimer.Add_Tick({
+  param($s, $e)
+  $s.Stop()
+  Start-UpdateCheck $false
+})
+$script:UpdBootTimer.Start()
 
 $app.Run() | Out-Null
 
