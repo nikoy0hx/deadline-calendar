@@ -1,0 +1,20 @@
+截稿日历 · 分发说明
+====================
+
+给别人安装（两步）：
+1. 把整个项目文件夹打包发给对方（至少要有：deadline-calendar.ps1、
+   deadline-launch.vbs、deadline.ico、version.txt、share/ 文件夹）
+2. 对方双击 share\install.bat 即可：自动装到本机 + 建桌面快捷方式 +
+   开机自启 + 立即启动
+
+安装位置：C:\Users\<用户名>\AppData\Local\DeadlineCalendar
+卸载方法：删除安装目录、桌面快捷方式，以及
+  开始菜单启动文件夹里的「截稿日历.vbs」
+
+注意：
+- 需要 Windows 10/11（自带 PowerShell 5.1 和 .NET WPF，无需额外安装）
+- 杀毒软件可能拦截「隐藏 PowerShell 启动」或「程序联网下载更新」，
+  请把安装目录加入信任区
+- 云端更新对所有使用者生效：仓库推送新版后，每台电脑下次开机都会
+  弹托盘气泡提示，点气泡即自动更新重启
+- 任务数据（data.json）只存在本机，不上传任何服务器
