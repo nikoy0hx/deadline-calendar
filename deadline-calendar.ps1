@@ -2478,6 +2478,7 @@ function Start-UpdateCheck([bool]$notifyNoUpdate) {
       }
       $rv = ([string]$e.Result).Trim()
       if (-not $rv) { return }
+      Log "update check ok remote=$rv local=$AppVersion"
       if (Test-NewerVersion $rv $AppVersion) {
         $script:PendingUpdateVer = $rv
         Show-UpdBalloon "发现新版本 $rv" "当前 $AppVersion，点击此气泡立即更新并重启挂件。"
