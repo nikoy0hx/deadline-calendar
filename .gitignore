@@ -1,14 +1,22 @@
 # 运行时文件：含个人任务数据 / 本机状态，不入库
 data.json
+data.json.bak
+data.json.*.bak
 state.json
+state.json.bak
 run.log
 anim.log
 *.log
+*.old
+*.tmp
 
-test-sunfirst/data.json
-test-sunfirst/state.json
-test-sunfirst/run.log
-test-sunfirst/drag.log
+# 内部资料（项目备忘/开发日志/测试脚本/本机工具）在私有仓
+# gitee.com/Aa76114090/deadline-calendar-internal，不入公开仓
+项目备忘.md
+docs/
+test-sunfirst/
+make-shortcut.ps1
+shot.ps1
 
 # 临时产物
 *.raw

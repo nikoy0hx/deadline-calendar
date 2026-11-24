@@ -2,11 +2,9 @@
 
 Windows 桌面截稿日历挂件（PowerShell + WPF，无依赖）：常驻桌面的 66×66 小方块，显示日期和天气动画（晴/云/雨/雪），点击展开月历，支持任务增删改、拖拽换日期、周末压暗、周首切换、桌面猫摆件（趴在卡片上摆尾巴）。
 
-> 详情、进度、踩坑记录见 [项目备忘.md](项目备忘.md)，按天开发日志见 [docs/开发日志/](docs/开发日志)。
+## 安装
 
-## 运行
-
-双击桌面快捷方式（`make-shortcut.ps1` 生成），或直接：
+下载整个仓库（或 ZIP 解压），**双击 `share\install.bat`** 一键安装（自动建桌面快捷方式 + 开机自启 + 启动挂件）；也可以直接运行：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File deadline-calendar.ps1

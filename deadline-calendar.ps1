@@ -2761,7 +2761,7 @@ if ($AnimTest.IsPresent) {
   $Alog = Join-Path $AppDir 'anim.log'
   function AL([string]$m) { Add-Content -Path $Alog -Value $m -Encoding UTF8 }
   if (Test-Path $Alog) { Remove-Item $Alog -Force }
-  $ShotDir = 'C:\Users\Administrator\WorkBuddy\2026-11-10-10-29-56'
+  $ShotDir = Join-Path $env:USERPROFILE 'WorkBuddy\2026-11-10-10-29-56'
 
   function Snap([string]$file) {
     $bw = [int][Math]::Max(1, $Root.ActualWidth)
@@ -2833,7 +2833,7 @@ $app.Add_DispatcherUnhandledException({
 
 if ($TipTest.IsPresent) {
   # 把「小方块 + 悬停气泡」那块区域放大 3 倍截出来核对
-  $ShotDir = 'C:\Users\Administrator\WorkBuddy\2026-11-10-10-29-56'
+  $ShotDir = Join-Path $env:USERPROFILE 'WorkBuddy\2026-11-10-10-29-56'
   $FullView.Visibility = 'Collapsed'
   $MiniView.Visibility = 'Visible'
   $script:IsMini = $true
@@ -2888,7 +2888,7 @@ if ($TipTest.IsPresent) {
 if ($MiniTest.IsPresent) {
   # 把小方块按 8 倍渲染成 PNG，用来核对图标是否落在虚线上、形状是否正确。
   # 窗口比方块宽 12px：左侧小竖条从方块左缘延展出去（2026-11-18），窗口窄了会被裁
-  $ShotDir = 'C:\Users\Administrator\WorkBuddy\2026-11-10-10-29-56'
+  $ShotDir = Join-Path $env:USERPROFILE 'WorkBuddy\2026-11-10-10-29-56'
   $p = Get-ClampedPos ([double]$win.Left + ($script:W - $script:CW)) ([double]$win.Top + ($script:H - $script:CH)) ($script:CW + 16) ($script:CH + 22)
   $win.Width = $script:CW + 16; $win.Height = $script:CH + 22; $win.Left = $p[0]; $win.Top = $p[1]
   $FullView.Visibility = 'Collapsed'
@@ -2939,7 +2939,7 @@ if ($MiniTest.IsPresent) {
 
 if ($SunTest.IsPresent) {
   # 周首选项测试：隐形运行，把展开月历渲染成 PNG 后自动退出
-  $ShotDir = 'C:\Users\Administrator\WorkBuddy\2026-11-10-10-29-56'
+  $ShotDir = Join-Path $env:USERPROFILE 'WorkBuddy\2026-11-10-10-29-56'
   $win.Opacity = 0   # 隐形：RenderTargetBitmap 直接渲染视觉树，不需要真的显示在屏上
   $win.Show()
   $win.UpdateLayout()
