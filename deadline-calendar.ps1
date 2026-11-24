@@ -615,8 +615,9 @@ function RenderCalendar {
     $day.HorizontalAlignment = 'Center'
     $day.VerticalAlignment = 'Center'
 
-    $count = 0
-    if ($k -and $script:Data.ContainsKey($k)) { $count = @($script:Data[$k]).Count }
+    $items = @()
+    if ($k -and $script:Data.ContainsKey($k)) { $items = @($script:Data[$k]) }
+    $count = $items.Count
 
     # 周六日整体压暗一档，和工作日区分（周日在最前时压第 1、7 列，否则压第 6、7 列）
     if ($script:State.SunFirst) { $wkend = (($i % 7) -eq 0) -or (($i % 7) -eq 6) }
@@ -644,13 +645,19 @@ function RenderCalendar {
     $bars.HorizontalAlignment = 'Center'
     $bars.Height = 3
     $bars.Margin = [System.Windows.Thickness]::new(0,2,0,0)
-    $barColor = if ($k -eq $todayK) { '#7FA9F7' } else { '#F2A14B' }
+    # 圆点按任务逐条上色（2026-11-24 用户拍板：完成的灰下去）：完成=灰白，未完成=橙（今天=蓝）
+    # 顺序与详情列表一致：未完成在前、完成在后
+    $barBase = if ($k -eq $todayK) { '#7FA9F7' } else { '#F2A14B' }
+    $barDone = '#66FFFFFF'
+    $order = @()
+    for ($b = 0; $b -lt $count; $b++) { if (-not (Get-ItemDone $items[$b])) { $order += $b } }
+    for ($b = 0; $b -lt $count; $b++) { if ((Get-ItemDone $items[$b]))     { $order += $b } }
     $shown = [Math]::Min($count, 3)
     for ($b = 0; $b -lt $shown; $b++) {
       $bar = New-Object System.Windows.Shapes.Rectangle
       $bar.Width = 6; $bar.Height = 3
       $bar.RadiusX = 1.5; $bar.RadiusY = 1.5
-      $bar.Fill = Br $barColor
+      $bar.Fill = Br $(if (Get-ItemDone $items[$order[$b]]) { $barDone } else { $barBase })
       $bar.Margin = [System.Windows.Thickness]::new(0,0,2,0)
       $bars.Children.Add($bar) | Out-Null
     }
@@ -1755,7 +1762,7 @@ function RenderAll {
 $script:TipOn = $false
 $script:TipMode = 'top'   # top = 气泡在方块上方；left = 上方放不下，改放左侧
 
-# 本月「今天及以后」还剩多少条任务（和预览页口径一致：数量=条目数，不是天数）
+# 本月「今天及以后」还剩多少条任务（2026-11-24 用户拍板：排除已勾完成的）
 function Get-MonthRemaining {
   $t = (Get-Date).Date
   $mk = $t.ToString('yyyy-MM') + '-'
@@ -1764,7 +1771,7 @@ function Get-MonthRemaining {
   foreach ($k in @($script:Data.Keys)) {
     $ks = [string]$k
     if ($ks.Length -ge 10 -and $ks.StartsWith($mk) -and [string]::CompareOrdinal($ks, $tk) -ge 0) {
-      $n += @($script:Data[$k]).Count
+      foreach ($it in @($script:Data[$k])) { if (-not (Get-ItemDone $it)) { $n++ } }
     }
   }
   return $n
