@@ -342,7 +342,7 @@ $xaml = @'
         <Canvas x:Name="DialLayer" Width="66" Height="66" IsHitTestVisible="False">
           <!-- 地平线虚线 -->
           <Path x:Name="ArcPath" Width="66" Height="66" Stretch="None"
-                Data="M9,58 Q33,46 57,58" Stroke="#25FFFFFF" StrokeThickness="0.7"
+                Data="M14,56 Q33,40 52,56" Stroke="#25FFFFFF" StrokeThickness="0.7"
                 StrokeDashArray="1.57 3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
           <!-- 晴：太阳 -->
           <Canvas x:Name="IconSun" Width="66" Height="66" Opacity="0" Visibility="Collapsed">
@@ -1334,10 +1334,11 @@ function Apply-MiniArt {
     $night = ($raw -lt 0 -or $raw -gt 1)
     $t = [Math]::Min(1.0, [Math]::Max(0.0, $raw))
 
-    # 地平线二次贝塞尔上的点
+    # 地平线二次贝塞尔上的点（2026-11-24 用户拍板方案A+抬4：端点收到 (14,56)/(52,56)，
+    # 控制点 40 → 顶点 48，图标全天离方块边更远；与 XAML 里 ArcPath 虚线数字保持一致）
     $u = 1 - $t
-    $ax = $u * $u * 9 + 2 * $u * $t * 33 + $t * $t * 57
-    $ay = $u * $u * 58 + 2 * $u * $t * 46 + $t * $t * 58
+    $ax = $u * $u * 14 + 2 * $u * $t * 33 + $t * $t * 52
+    $ay = $u * $u * 56 + 2 * $u * $t * 40 + $t * $t * 56
 
     switch ($script:Wx.Kind) {
       'sunny' { if ($night) { $showMoon = $true } else { $showSun = $true } }
