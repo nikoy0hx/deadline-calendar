@@ -22,15 +22,6 @@ C#（.NET Framework 4.8）编写的**绿色单文件 exe**，零运行时依赖�
 
 <p><img src="screenshots/shot-mini-dark.png" width="200" alt="收起状态的小方块"></p>
 
-## 宣传海报
-
-<table>
-  <tr>
-    <td><img src="poster/xhs-p1.png" width="420" alt="截稿日历宣传海报：打工人的截稿日历"></td>
-    <td><img src="poster/xhs-p2.png" width="420" alt="截稿日历宣传海报：66px 小方块功能一览"></td>
-  </tr>
-</table>
-
 ## 功能一览
 
 **小方块（常驻）**
