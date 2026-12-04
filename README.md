@@ -4,6 +4,10 @@ Windows 桌面常驻小工具：一块 66×66 的玻璃质感小方块贴在屏�
 
 C#（.NET Framework 4.8）编写的**绿色单文件 exe**，零运行时依赖——Windows 10/11 开箱即用，下载即用，不需要安装任何东西。
 
+## 动态展示
+
+<img src="screenshots/demo-v6.gif" width="640" alt="截稿日历动态展示：小方块展开、四套主题切换与收起">
+
 ## 界面预览
 
 <img src="screenshots/shot-hero.png" width="700" alt="截稿日历挂件：展开月历 + 收起小方块">
@@ -17,6 +21,15 @@ C#（.NET Framework 4.8）编写的**绿色单文件 exe**，零运行时依赖�
 </table>
 
 <p><img src="screenshots/shot-mini-dark.png" width="200" alt="收起状态的小方块"></p>
+
+## 宣传海报
+
+<table>
+  <tr>
+    <td><img src="poster/xhs-p1.png" width="420" alt="截稿日历宣传海报：打工人的截稿日历"></td>
+    <td><img src="poster/xhs-p2.png" width="420" alt="截稿日历宣传海报：66px 小方块功能一览"></td>
+  </tr>
+</table>
 
 ## 功能一览
 
